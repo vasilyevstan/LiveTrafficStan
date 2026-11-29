@@ -3844,6 +3844,12 @@ proves:
 - reconnect restores the external style in the same canvas with one shell
   cache and no unexpected runtime/console errors.
 
+The current shell generator precaches the canonical `/` document, not
+`/index.html`, because production redirects `/index.html` to `/`. On network
+failure, both navigation paths use the cached root response. An upgrade may
+retain an older `/index.html` entry in its predecessor cache; that redirected
+response is not used as the offline fallback.
+
 The A→B→A production exercise proves:
 
 - a B network document and new hashed asset load under controller A;

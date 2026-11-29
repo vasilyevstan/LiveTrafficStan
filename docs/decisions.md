@@ -1723,8 +1723,10 @@ adding a PWA framework. Vite already emits every required hashed application
 chunk, including the MapLibre worker and lazy MQTT bundle, so a post-build Node
 step can enumerate and version the exact shell with less policy surface.
 
-Only root/index, hashed assets, manifest, favicon, and versioned icons are
-preloaded. APIs, MQTT, external map resources, Photon, AWC, static context
+Only the canonical root document, hashed assets, manifest, favicon, and
+versioned icons are preloaded. `/index.html` is not cached because production
+redirects it to `/`; failed navigation to either path falls back to the cached
+root response. APIs, MQTT, external map resources, Photon, AWC, static context
 datasets, and private history are excluded. Root navigation is network-first;
 shell assets are cache-first; all other requests bypass the worker. This keeps
 offline state truthful and prevents stale live/provider output from becoming a
