@@ -87,6 +87,15 @@ This adds no runtime request and does not replace the full
 `X-LiveTrafficStan-Release` response header used by production smoke and
 rollback guards.
 
+Production deployments and compatible rollback deployments tag each uploaded
+Worker version with the unique GitHub run ID and attempt. Compatible rollback
+resolves that exact tag; direct rollback uses its requested recorded version
+ID. Both paths verify the selected version is active at 100% and its release
+SHA matches before restoring target Cron state. Deployment smoke and its
+receipt use the canonical `https://trackstan.xyz` origin rather than Wrangler's
+potentially different workers.dev output URL; version verification and smoke
+results remain separate receipt fields.
+
 For production-facing UI fixes, verify the deployed header and the live
 browser's release label/script asset, then repeat the requested rendered
 acceptance on `https://trackstan.xyz/`. A localhost preview or a merged feature

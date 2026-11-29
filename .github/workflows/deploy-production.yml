@@ -76,7 +76,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: production
-      url: ${{ steps.deploy.outputs.deployment-url }}
+      url: https://trackstan.xyz
     env:
       WRANGLER_SEND_METRICS: false
       OBJECT_SHARING_ENABLED: ${{ vars.OBJECT_SHARING_ENABLED || 'false' }}
@@ -313,6 +313,8 @@ jobs:
             --var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}
             --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
             ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled || (inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track')) && format('--secrets-file {0}/wrangler-production-secrets.json', runner.temp) || '' }}
+            --tag copilot-${{ github.run_id }}-${{ github.run_attempt }}
+            --message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} deploy to ${{ inputs.sha }}"
 
       - name: Capture deployed Cloudflare version
         id: published-version
@@ -329,14 +331,23 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}
+          DEPLOYMENT_TAG: copilot-${{ github.run_id }}-${{ github.run_attempt }}
           TARGET_SHA: ${{ inputs.sha }}
         run: |
+          npx wrangler versions list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/worker-versions.json"
+          version_id="$(
+            node scripts/resolve-wrangler-version-tag.mjs \
+              "$RUNNER_TEMP/worker-versions.json" \
+              "$DEPLOYMENT_TAG" \
+              "$EXPECTED_VERSION_ID"
+          )"
           npx wrangler deployments list --name livetrafficstan --json \
             > "$RUNNER_TEMP/active-deployments.json"
           version_id="$(
             node scripts/resolve-active-worker-version.mjs \
               "$RUNNER_TEMP/active-deployments.json" \
-              "$EXPECTED_VERSION_ID"
+              "$version_id"
           )"
           npx wrangler versions view "$version_id" --name livetrafficstan --json \
             > "$RUNNER_TEMP/active-version.json"
@@ -356,7 +367,7 @@ jobs:
         if: always() && steps.deploy.outcome != 'skipped'
         run: >-
           node scripts/smoke-production.mjs
-          "${{ steps.deploy.outputs.deployment-url || 'https://trackstan.xyz' }}"
+          "https://trackstan.xyz"
           "${{ inputs.sha }}"
           "${{ inputs.aircraft_delivery }}"
           "${{ inputs.orbital_catalog_enabled }}"
@@ -366,7 +377,7 @@ jobs:
       - name: Record deployment
         if: always() && steps.deploy.outcome != 'skipped'
         env:
-          DEPLOYMENT_URL: ${{ steps.deploy.outputs.deployment-url || 'https://trackstan.xyz' }}
+          DEPLOYMENT_URL: https://trackstan.xyz
           RELEASE_SHA: ${{ inputs.sha }}
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           ACTIVE_RELEASE_VERIFIED: ${{ steps.active-version.outcome == 'success' && 'true' || 'false' }}
@@ -420,6 +431,8 @@ jobs:
             echo "::error::The deploy command failed after it was invoked. Production may have changed; inspect active version $ACTIVE_VERSION_ID and the smoke result before deciding whether rollback is needed."
           elif [[ "$SMOKE_RESULT" == "metar-unavailable" ]]; then
             echo "::error::Publication completed; METAR unavailable (HTTP 504). All other smoke checks passed, but METAR success is unverified. No release regression demonstrated; investigate METAR availability before assuming rollback is needed."
+          elif [[ "$SMOKE_RESULT" == "passed" ]]; then
+            echo "::error::Publication and smoke passed, but a separate deployment step failed. Inspect the failed step; the smoke does not indicate a release regression."
           else
             echo "::error::Publication completed but smoke failed or is incomplete. Inspect the check report; for a release regression, restore the recorded prior Cloudflare version and rerun the smoke."
           fi

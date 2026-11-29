@@ -191,6 +191,12 @@ describe('production deployment workflow', () => {
       'node scripts/resolve-active-worker-version.mjs',
     )
     expect(workflow).toContain(
+      'node scripts/resolve-wrangler-version-tag.mjs',
+    )
+    expect(workflow).toContain(
+      '--tag copilot-${{ github.run_id }}-${{ github.run_attempt }}',
+    )
+    expect(workflow).toContain(
       'WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy-output.jsonl',
     )
     expect(workflow).toContain('Capture deployed Cloudflare version')
@@ -201,13 +207,19 @@ describe('production deployment workflow', () => {
       'EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}',
     )
     expect(workflow).toContain(
+      'DEPLOYMENT_TAG: copilot-${{ github.run_id }}-${{ github.run_attempt }}',
+    )
+    expect(workflow).toContain(
       'if: always() && steps.deploy.outcome != \'skipped\'',
     )
     expect(workflow).toContain(
       'node scripts/resolve-target-release-sha.mjs',
     )
+    expect(workflow).toContain('"https://trackstan.xyz"')
+    expect(workflow).toContain('DEPLOYMENT_URL: https://trackstan.xyz')
+    expect(workflow).not.toContain('steps.deploy.outputs.deployment-url ||')
     expect(workflow).toContain(
-      'steps.deploy.outputs.deployment-url || \'https://trackstan.xyz\'',
+      'Publication and smoke passed, but a separate deployment step failed.',
     )
     expect(workflow).toContain(
       'ACTIVE_RELEASE_VERIFIED: ${{ steps.active-version.outcome == \'success\' && \'true\' || \'false\' }}',

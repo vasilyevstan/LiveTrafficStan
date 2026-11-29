@@ -45,7 +45,7 @@ describe('production rollback workflow', () => {
       '--config "$RUNNER_TEMP/wrangler-rollback.jsonc"',
     )
     expect(workflow).toContain(
-      '--message "GitHub compatible rollback to $TARGET_SHA"',
+      '--message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} compatible rollback to $TARGET_SHA"',
     )
     expect(workflow).toContain(
       'cp scripts/smoke-production.mjs "$RUNNER_TEMP/smoke-production.mjs"',
@@ -188,28 +188,38 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain("'compatible-build-unverified'")
     expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
     expect(workflow).toContain('EXPECTED_VERSION_ID:')
-    expect(workflow).toContain('Capture compatible rollback version')
     expect(workflow).toContain(
-      'node "$RUNNER_TEMP/resolve-deploy-output-version-id.mjs"',
+      'node "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
     )
     expect(workflow).toContain(
-      'EXPECTED_VERSION_ID: ${{ steps.target-orbital.outputs.enabled == \'true\' && inputs.target_version_id || steps.compatible-version.outputs.version-id }}',
+      '--tag rollback-${{ github.run_id }}-${{ github.run_attempt }}',
     )
     expect(workflow).toContain(
-      'if: always() && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\' || steps.publication.outputs.confirmed == \'true\')',
+      'TARGET_VERSION_ID: ${{ inputs.target_version_id }}',
+    )
+    expect(workflow).toContain(
+      'if: always() && steps.publication.outputs.confirmed == \'true\'',
     )
     expect(workflow).toContain(
       'if: always() && (steps.rollback.outcome != \'skipped\' || steps.compatible-deploy.outcome != \'skipped\')',
     )
-    expect(workflow).toContain('Capture active version before compatible rollback')
     expect(workflow).toContain('Confirm rollback publication')
     expect(workflow).toContain(
       'steps.publication.outputs.confirmed == \'true\'',
     )
-    expect(workflow).toContain(
-      '"$COMPATIBLE_DEPLOY_OUTCOME" != "success"',
-    )
     expect(workflow).toContain('steps.publication.outputs.version-id')
+    const publication = workflow.indexOf('name: Confirm rollback publication')
+    const restoreCron = workflow.indexOf('name: Restore target orbital Cron state')
+    const verifyActive = workflow.indexOf('name: Verify active Cloudflare version')
+    expect(publication).toBeGreaterThanOrEqual(0)
+    expect(publication).toBeLessThan(restoreCron)
+    expect(restoreCron).toBeLessThan(verifyActive)
+    expect(workflow).not.toContain(
+      'Capture active version before compatible rollback',
+    )
+    expect(workflow).not.toContain(
+      'steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\'',
+    )
     expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
     expect(workflow).toContain('steps.target-object-sharing.outputs.database-id')
     expect(workflow).toContain(
@@ -237,6 +247,9 @@ describe('production rollback workflow', () => {
       'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
     )
     expect(workflow).toContain(
+      'cp scripts/resolve-wrangler-version-tag.mjs "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
+    )
+    expect(workflow).toContain(
       'node "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
     )
     const targetCheckout = workflow.indexOf('git checkout --detach "$TARGET_SHA"')
@@ -249,6 +262,11 @@ describe('production rollback workflow', () => {
     expect(
       workflow.indexOf(
         'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-wrangler-version-tag.mjs "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
       ),
     ).toBeLessThan(targetCheckout)
     expect(workflow).toContain(
