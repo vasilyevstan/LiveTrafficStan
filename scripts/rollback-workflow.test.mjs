@@ -108,6 +108,9 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain(
       'aircraft_endpoint_explicit:',
     )
+    expect(workflow).toMatch(
+      /aircraft_endpoint_explicit:\n\s+description: Confirm the target build explicitly set VITE_AIRCRAFT_ENDPOINT\n\s+required: true\n\s+default: false/,
+    )
     expect(workflow).toContain(
       'AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}',
     )
@@ -118,7 +121,7 @@ describe('production rollback workflow', () => {
       'Production rollback supports only the private OCI relay delivery mode.',
     )
     expect(workflow).toContain(
-      'Rollback requires a target build with an explicitly configured aircraft endpoint.',
+      'Rollback requires explicit confirmation that the target build set its aircraft endpoint.',
     )
     expect(workflow.indexOf('Production rollback supports only the private OCI relay delivery mode.')).toBeLessThan(
       workflow.indexOf('npx wrangler rollback'),
@@ -145,6 +148,13 @@ describe('production rollback workflow', () => {
     )
     expect(workflow).toContain(
       'resolve-starlink-version-state.mjs',
+    )
+    expect(workflow).toContain(
+      'cp scripts/verify-target-aircraft-delivery.mjs "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"',
+    )
+    expect(workflow).toContain('name: Verify target aircraft delivery mode')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"',
     )
     expect(workflow).toContain(
       'cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
@@ -285,6 +295,16 @@ describe('production rollback workflow', () => {
       workflow.indexOf('name: Roll back Cloudflare version'),
     )
     expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
+    )
+    const aircraftDeliveryCheck = workflow.indexOf(
+      'name: Verify target aircraft delivery mode',
+    )
+    expect(aircraftDeliveryCheck).toBeGreaterThanOrEqual(0)
+    expect(aircraftDeliveryCheck).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(aircraftDeliveryCheck).toBeLessThan(
       workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
     )
     expect(workflow).toContain(

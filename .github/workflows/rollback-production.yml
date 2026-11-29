@@ -45,16 +45,16 @@ on:
         default: false
         type: boolean
       aircraft_delivery:
-        description: Supported production aircraft delivery path
+        description: Required mode, also checked against the selected Worker version
         required: true
         default: oci-private-relay
         type: choice
         options:
           - oci-private-relay
       aircraft_endpoint_explicit:
-        description: Whether the target build explicitly set VITE_AIRCRAFT_ENDPOINT
+        description: Confirm the target build explicitly set VITE_AIRCRAFT_ENDPOINT
         required: true
-        default: true
+        default: false
         type: boolean
       flight_route_enabled:
         description: Flight-route build flag used by the target version
@@ -142,7 +142,7 @@ jobs:
             exit 1
           fi
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" ]]; then
-            echo "Rollback requires a target build with an explicitly configured aircraft endpoint." >&2
+            echo "Rollback requires explicit confirmation that the target build set its aircraft endpoint." >&2
             exit 1
           fi
 
@@ -176,6 +176,7 @@ jobs:
           cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
           cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"
           cp scripts/resolve-target-static-asset-identity.mjs "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"
+          cp scripts/verify-target-aircraft-delivery.mjs "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"
           cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"
           cp scripts/prepare-orbital-rollback-config.mjs "$RUNNER_TEMP/prepare-orbital-rollback-config.mjs"
           cp scripts/prepare-production-secrets.mjs "$RUNNER_TEMP/prepare-production-secrets.mjs"
@@ -226,6 +227,11 @@ jobs:
             echo "starlink_enabled=$starlink_enabled"
             echo "source=$orbital_source"
           } >> "$GITHUB_OUTPUT"
+
+      - name: Verify target aircraft delivery mode
+        run: >-
+          node "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"
+          "$RUNNER_TEMP/target-version.json"
 
       - name: Resolve target object-sharing state
         id: target-object-sharing

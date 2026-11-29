@@ -1310,8 +1310,6 @@ browser --------------------------------> Photon HTTPS on explicit search
 browser --------------------------------> Digitraffic HTTPS + WSS
 browser --------------------------------> vrs-standing-data.adsb.lol
                                           on committed live-aircraft selection
-browser --------------------------------> api.adsb.lol only in the protected,
-                                          provider-approved direct mode
 ```
 
 `wrangler.jsonc`:
@@ -2698,10 +2696,13 @@ The workflow:
     deployment.
 
 Aircraft delivery is fixed to `oci-private-relay` for production deployments
-and rollbacks. The rollback workflow rejects any other mode, and rejects
-historical targets that did not explicitly configure an aircraft endpoint
-before it can mutate production. This keeps rollback smoke aligned with the
-current relay-only delivery contract.
+and rollbacks. Before either rollback mutation path, the workflow reads the
+selected Cloudflare version and requires exactly one
+`AIRCRAFT_DELIVERY=oci-private-relay` binding; missing, duplicate, malformed,
+or unsupported target values fail closed. It also requires an explicit
+operator-supplied confirmation that the target build set
+`VITE_AIRCRAFT_ENDPOINT`. That confirmation is not inferred from historical
+Worker metadata.
 
 ```bash
 gh workflow run deploy-production.yml \
@@ -4020,10 +4021,10 @@ After a subsequent version exists:
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
    public origin, artifact kind, `oci-private-relay` delivery mode, whether
    that target build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target
-   version's two existing browser feature flags. The workflow derives release
-   hashes and timestamp from new-version metadata; provide receipt values only
-   when checking older versions without that metadata. Unsupported direct-
-   provider delivery modes are rejected before mutation;
+   version's two existing browser feature flags. The workflow checks the
+   actual target `AIRCRAFT_DELIVERY` binding before mutation. It derives
+   release hashes and timestamp from new-version metadata; provide receipt
+   values only when checking older versions without that metadata;
 3. rerun the same automated smoke and browser checks;
 4. keep production operations serialized;
 5. record the restored version and evidence.
@@ -4124,11 +4125,12 @@ resetting either namespace:
   served the retained schema-2 KV bundle without another CelesTrak refresh.
 
 Build-time environment presence is part of the recorded artifact identity.
-Versions deployed before the selectable aircraft-delivery mode did not set
-`VITE_AIRCRAFT_ENDPOINT`; the current rollback workflow rejects those targets
-before any production mutation because it supports only the explicit
-`oci-private-relay` endpoint verified by current smoke. Supported targets set
-`aircraft_endpoint_explicit=true` and use `aircraft_delivery=oci-private-relay`.
+Versions without an `AIRCRAFT_DELIVERY` binding, or with any value other than
+`oci-private-relay`, are rejected before production mutation. The
+`aircraft_endpoint_explicit` dispatch value is an operator confirmation about
+the target's build-time `VITE_AIRCRAFT_ENDPOINT`; it is not independently
+verified from historical Worker metadata and defaults to `false`. If that
+build input is unknown, stop rather than asserting `true`.
 
 Cloudflare supports rollback among the 100 most recent versions. Older recovery
 uses the exact repository SHA and locked dependency/build inputs. The target

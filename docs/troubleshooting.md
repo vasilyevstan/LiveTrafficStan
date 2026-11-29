@@ -545,9 +545,10 @@ ADSB.lol. Common causes are:
 
 Production supports only `oci-private-relay`: the same-origin route passes
 through the fixed Workers VPC Service, private Tunnel, and loopback OCI relay.
-The deployment and rollback workflows reject unsupported modes before
-publishing, and the Worker itself fails closed for any mode other than the
-private relay. There is no browser-direct fallback.
+The deployment workflow fixes this mode, the rollback workflow verifies the
+selected version's actual delivery binding before mutation, and the Worker
+fails closed for any unsupported runtime mode. No browser-direct production
+mode is supported.
 
 The provider retries on its normal polling cadence. A temporary failure can
 therefore show `PARTIAL` before recovering. Inspect the warning in the browser
