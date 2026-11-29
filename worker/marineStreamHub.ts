@@ -222,6 +222,7 @@ export class MarineStreamHub {
       }
       if (client.view && view.revision <= client.view.revision) return
       cancelTimer(client.initialTimer)
+      const releasedArea = client.view !== undefined && client.openWatersAllowed
       client.view = view
       const otherBoxes = [...this.clients.values()]
         .filter((other) => other !== client && other.openWatersAllowed && other.view)
@@ -229,6 +230,7 @@ export class MarineStreamHub {
       client.openWatersAllowed = marineBoxArea(compactMarineBoxes([
         ...otherBoxes, ...boxesFor(view),
       ])) <= this.openWatersArea
+      if (releasedArea) this.readmitOpenWaters()
       this.reconcile()
       this.publish()
     })
@@ -259,8 +261,24 @@ export class MarineStreamHub {
     cancelTimer(client.initialTimer)
     this.releasePending(client)
     this.clients.delete(socket)
-    if (!this.clients.size) this.stopIdleWork()
-    else this.reconcile()
+    if (!this.clients.size) {
+      this.stopIdleWork()
+      return
+    }
+    if (client.view && client.openWatersAllowed) this.readmitOpenWaters()
+    this.reconcile()
+  }
+
+  // Admitted views keep their area; denied views are reconsidered only after one releases area.
+  private readmitOpenWaters() {
+    let accepted = this.boxes('openwaters')
+    for (const client of this.clients.values()) {
+      if (!client.view || client.openWatersAllowed) continue
+      const boxes = compactMarineBoxes([...accepted, ...boxesFor(client.view)])
+      if (marineBoxArea(boxes) > this.openWatersArea) continue
+      client.openWatersAllowed = true
+      accepted = boxes
+    }
   }
 
   private stopIdleWork() {
