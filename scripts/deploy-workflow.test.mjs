@@ -8,6 +8,10 @@ const workflow = readFileSync(
   join(repositoryRoot, '.github/workflows/deploy-production.yml'),
   'utf8',
 )
+const validationWorkflow = readFileSync(
+  join(repositoryRoot, '.github/workflows/validate.yml'),
+  'utf8',
+)
 const wrangler = JSON.parse(
   readFileSync(join(repositoryRoot, 'wrangler.jsonc'), 'utf8'),
 )
@@ -17,6 +21,47 @@ const secretsScript = readFileSync(
 )
 
 describe('production deployment workflow', () => {
+  it('requires successful exact-main validation before credentials and deploy-specific work', () => {
+    const validationIndex = workflow.indexOf(
+      '- name: Require exact-main validation',
+    )
+    expect(validationIndex).toBeGreaterThan(
+      workflow.indexOf('- name: Verify current main'),
+    )
+    expect(validationIndex).toBeLessThan(
+      workflow.indexOf('- name: Verify deployment credentials'),
+    )
+    expect(workflow).toContain('  actions: read')
+    expect(workflow).toContain('  checks: read')
+    expect(workflow).toContain(
+      'actions/workflows/validate.yml/runs?head_sha=$EXPECTED_SHA&event=push&branch=main',
+    )
+    expect(workflow).toContain(
+      '.path == ".github/workflows/validate.yml"',
+    )
+    expect(workflow).toContain('.event == "push"')
+    expect(workflow).toContain('.head_branch == "main"')
+    expect(workflow).toContain('.head_sha == env.EXPECTED_SHA')
+    expect(workflow).toContain('.app.slug')
+    expect(workflow).toContain('"$check_sha" == "$EXPECTED_SHA"')
+    expect(workflow).toContain('"$check_status" == completed')
+    expect(workflow).toContain('"$check_conclusion" == success')
+    expect(workflow).toContain('"$check_app" == github-actions')
+    expect(workflow).toContain('for attempt in {1..18}')
+    expect(workflow).toContain('sleep 10')
+    expect(workflow).toContain('if [[ ! "$check_run_id" =~ ^[0-9]+$ ]]')
+    expect(workflow).toContain('No successful canonical push:main validation')
+    expect(validationWorkflow).toContain('name: validate')
+    expect(workflow).not.toContain('- name: Lint')
+    expect(workflow).not.toContain('- name: Type-check')
+    expect(workflow).not.toContain('- name: Test')
+    expect(workflow).not.toContain('- name: Check vessel photos')
+    expect(workflow).not.toContain('- name: Check orbital catalog')
+    expect(workflow).not.toContain('- name: Check orbital enrichment')
+    expect(workflow).toContain('npm run check:starlink-catalog -- --require-bootstrap')
+    expect(workflow).toContain('run: npm run check:deploy')
+  })
+
   it('snapshots default-off sharing variables without adding a dispatch input or a secret', () => {
     expect(workflow).toContain("OBJECT_SHARING_ENABLED: ${{ vars.OBJECT_SHARING_ENABLED || 'false' }}")
     expect(workflow).toContain('OBJECT_SHARES_DATABASE_ID: ${{ vars.OBJECT_SHARES_DATABASE_ID }}')
@@ -123,7 +168,7 @@ describe('production deployment workflow', () => {
 
   it('gates the orbital catalog behind coordinated scheduled storage', () => {
     expect(workflow).toContain('orbital_catalog_enabled:')
-    expect(workflow).toContain('npm run check:orbital-catalog')
+    expect(validationWorkflow).toContain('npm run check:orbital-catalog')
     expect(workflow).toContain('node scripts/resolve-orbital-kv.mjs')
     expect(workflow).toContain(
       'node scripts/prepare-wrangler-config.mjs',
