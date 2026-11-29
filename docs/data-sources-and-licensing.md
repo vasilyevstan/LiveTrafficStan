@@ -1760,12 +1760,14 @@ snapshot publication. The existing production snapshot is not forced or
 rewritten by this reference update; the next ordinary admitted refresh uses v6.
 
 A monthly GitHub Actions reminder creates one dated review issue linked to #735
-and records the exact current reference revision, retrieval time, member count,
-and digest. The review compares membership with current decay/visiting-object
+when that month's issue is absent, recording the exact current reference
+revision, retrieval time, member count, and digest. Reruns reuse an existing
+open issue without changing its body, preserving reviewer-added evidence; a
+completed month is not reopened, and a later month receives its own review
+record. The review compares membership with current decay/visiting-object
 evidence and assesses the altitude margin for proposed additions. It does not
 fetch orbital data, force the two-hour element refresh, or mutate membership;
-any catalog change remains a separately reviewed pull request. A completed
-month is not reopened, and a later month receives its own review record.
+any catalog change remains a separately reviewed pull request.
 
 The separate Starlink GP predicate requests public, undecayed `PAYLOAD` rows
 whose names contain `STARLINK` and whose epochs satisfy the source's ten-day

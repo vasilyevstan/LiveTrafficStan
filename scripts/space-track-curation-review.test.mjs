@@ -39,22 +39,15 @@ describe('monthly Space-Track curation review', () => {
     })
   })
 
-  it('updates only the current open review when reference identity changes', () => {
+  it('preserves reviewer-added evidence when reusing an open monthly review', () => {
     const body = buildSpaceTrackCurationReviewBody({ month, reference })
     expect(planSpaceTrackCurationReviewIssue({
       month, reference, issue: {
         title: SPACE_TRACK_CURATION_REVIEW_TITLE(month),
         state: 'open',
-        body,
+        body: `${body}\n\nReviewer evidence: no membership change is needed.`,
       },
     }).action).toBe('none')
-    expect(planSpaceTrackCurationReviewIssue({
-      month, reference: { ...reference, id: 'curated-reference-new-v1' }, issue: {
-        title: SPACE_TRACK_CURATION_REVIEW_TITLE(month),
-        state: 'open',
-        body: 'old body',
-      },
-    }).action).toBe('update')
   })
 
   it('does not reopen a completed monthly review', () => {

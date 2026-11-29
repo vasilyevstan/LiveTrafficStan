@@ -43,6 +43,5 @@ export const planSpaceTrackCurationReviewIssue = ({ month, reference, issue }) =
   if (issue.title !== title) {
     throw new Error('Existing curation review issue has an unexpected title')
   }
-  if (issue.state !== 'open' || issue.body === body) return { action: 'none' }
-  return { action: 'update', title, body }
+  return { action: 'none' }
 }

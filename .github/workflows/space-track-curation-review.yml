@@ -30,7 +30,7 @@ jobs:
         with:
           node-version: 24
 
-      - name: Create or update monthly review issue
+      - name: Create monthly review issue when absent
         run: node scripts/check-space-track-curation-review.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
