@@ -3,7 +3,12 @@ import { ProviderError } from '../src/providers/errors.js'
 import type { Vessel } from '../src/domain/traffic.js'
 import { normalizeAisVessel } from '../src/providers/marine/digitrafficNormalization.js'
 import { MarineStreamProvider } from '../src/providers/marine/MarineStreamProvider.js'
-import { parseMarineStreamSnapshot } from '../src/providers/marine/marineStreamProtocol.js'
+import {
+  compactMarineBoxes,
+  marineBoxArea,
+  marineQueryBoxes,
+  parseMarineStreamSnapshot,
+} from '../src/providers/marine/marineStreamProtocol.js'
 import type { MarineStreamSource } from '../src/providers/marine/marineSourceNormalization.js'
 import {
   MarineStreamHub,
@@ -49,10 +54,17 @@ class State implements MarineRuntimeState {
 }
 
 const now = Date.parse('2026-10-05T12:00:00Z')
-const view = (revision = 1, longitude = 24.754) => ({
+const view = (revision = 1, longitude = 24.754, radiusKm = 20) => ({
   version: 1, type: 'view', revision,
-  center: { latitude: 59.437, longitude }, radiusKm: 20,
+  center: { latitude: 59.437, longitude }, radiusKm,
 })
+const viewBoxes = (longitude: number, radiusKm = 20) => marineQueryBoxes({
+  center: { latitude: 59.437, longitude, label: 'View' }, radiusKm,
+}) ?? []
+const capacityError = 'Open Waters subscription area is at capacity for this view'
+const openWatersStatus = (socket: Socket) =>
+  (socket.sent.at(-1)?.sources as { source: string; phase: string; error?: string }[] | undefined)
+    ?.find((source) => source.source === 'openwaters')
 const position = (time = now) => ({
   MessageType: 'StandardClassBPositionReport',
   Message: {
@@ -79,12 +91,12 @@ const setup = () => {
   client.acknowledge = true
   hub.addClient(client)
   client.receive(view())
-  const ready = async () => {
+  const ready = async (area = 400) => {
     await vi.advanceTimersByTimeAsync(0)
     upstreams.aisstream.receive({
       MessageType: 'SubscriptionConfirmation', Message: { CompressionEnabled: true },
     })
-    upstreams.openwaters.receive({ type: 'welcome', role: 'personal', limits: { area: 400 } })
+    upstreams.openwaters.receive({ type: 'welcome', role: 'personal', limits: { area } })
     await vi.advanceTimersByTimeAsync(0)
   }
   return { state, upstreams, connect, metadata, hub, client, ready }
@@ -191,6 +203,73 @@ describe('shared marine subscriptions', () => {
     expect(upstreams.openwaters.sent.at(-1)?.bbox).toHaveLength(2)
     expect(JSON.stringify(client.sent)).not.toContain('test-aisstream-key')
     expect(JSON.stringify(client.sent)).not.toContain('test-openwaters-token')
+    hub.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('readmits a capacity-denied Open Waters view after the admitted viewer departs', async () => {
+    const { hub, client, upstreams, connect, ready } = setup()
+    await ready(marineBoxArea(viewBoxes(24.754)) * 1.5)
+    const other = new Socket()
+    other.acknowledge = true
+    hub.addClient(other)
+    other.receive(view(1, 25.754))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(openWatersStatus(other)).toMatchObject({ phase: 'error', error: capacityError })
+    expect(openWatersStatus(client)?.error).toBeUndefined()
+    expect(upstreams.openwaters.sent.at(-1)?.bbox).toEqual(viewBoxes(24.754))
+    other.receive(view(2, 25.8))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(openWatersStatus(other)?.error).toBe(capacityError)
+    expect(openWatersStatus(client)?.error).toBeUndefined()
+    expect(upstreams.openwaters.sent.at(-1)?.bbox).toEqual(viewBoxes(24.754))
+    const subscriptions = upstreams.openwaters.sent.length
+    client.close()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(upstreams.openwaters.sent.slice(subscriptions)).toEqual([
+      { type: 'subscribe', bbox: viewBoxes(25.8), snapshot: true },
+    ])
+    expect(openWatersStatus(other)).toMatchObject({ phase: 'live' })
+    expect(openWatersStatus(other)?.error).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(upstreams.openwaters.sent).toHaveLength(subscriptions + 1)
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(upstreams.openwaters.close).not.toHaveBeenCalled()
+    hub.dispose()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('readmits denied Open Waters views after an admitted shrink without evicting admitted views', async () => {
+    const { hub, client, upstreams, connect, ready } = setup()
+    await ready(marineBoxArea(viewBoxes(24.754)) * 1.5)
+    const second = new Socket()
+    const third = new Socket()
+    for (const [socket, longitude] of [[second, 25.754], [third, 26.754]] as const) {
+      socket.acknowledge = true
+      hub.addClient(socket)
+      socket.receive(view(1, longitude))
+    }
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(openWatersStatus(second)?.error).toBe(capacityError)
+    expect(openWatersStatus(third)?.error).toBe(capacityError)
+    const subscriptions = upstreams.openwaters.sent.length
+    client.receive(view(2, 24.754, 5))
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(upstreams.openwaters.sent.slice(subscriptions)).toEqual([{
+      type: 'subscribe',
+      bbox: compactMarineBoxes([...viewBoxes(24.754, 5), ...viewBoxes(25.754)]),
+      snapshot: true,
+    }])
+    expect(openWatersStatus(client)?.error).toBeUndefined()
+    expect(openWatersStatus(second)?.error).toBeUndefined()
+    expect(openWatersStatus(third)?.error).toBe(capacityError)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(upstreams.openwaters.sent).toHaveLength(subscriptions + 1)
+    expect(openWatersStatus(client)?.error).toBeUndefined()
+    expect(openWatersStatus(second)?.error).toBeUndefined()
+    expect(openWatersStatus(third)?.error).toBe(capacityError)
+    expect(connect).toHaveBeenCalledTimes(2)
+    expect(upstreams.openwaters.close).not.toHaveBeenCalled()
     hub.dispose()
     expect(vi.getTimerCount()).toBe(0)
   })
