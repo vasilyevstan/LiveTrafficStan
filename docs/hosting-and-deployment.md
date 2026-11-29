@@ -58,15 +58,39 @@ The admission-state file remained non-empty with the same owner, group, mode,
 and 51-byte size, but its checksum changed during activation; byte identity is
 not claimed. No explicit state reset or token rotation was run.
 
-A separate read-only Space-Track v3 request at
+The corrected read-only Space-Track v3 response at
 **2026-11-29T14:17:33.161Z** returned HTTP 200 and release SHA
-`e4fbef103189585c34e19dc98a0179c26240beb5`. The actual served snapshot was
+`e4fbef103189585c34e19dc98a0179c26240beb5`. An earlier observer did not retain
+the `application/json+json` response body; the corrected observation retained
+it. The actual served snapshot was
 `curated-reference-2026-10-17-v5`, with 449 records, retrieved and published at
 `2026-11-29T14:17:28.515Z` (SHA-256
 `9cb9f08da23a5d54d17826e330febd8e776b9edac295bdd0876ed117d09e0eda`). This
 does not match the bundled v6 reference; v6 is not claimed as the live
 published snapshot. No acquisition was forced and the production smoke was not
 repeated.
+
+The v5/449 reference generation matches the reference bundled by prior
+application SHA `5832cb0fab6b5a39d172249b3ca72927615588fb`; e4 bundles
+`curated-reference-2026-10-17-v6` with 443 records. The exact e4 source traces
+the configured `17,47 * * * *` schedule through
+`runScheduledOrbitalCatalogRefresh`, the `OrbitalCatalogCoordinator` Durable
+Object, and `refreshSpaceTrackCatalog`, which imports the bundled reference
+and writes the same curated KV key served by the route. The deployment run
+checked out e4, configured `space-track`, and reported the active e4 Worker
+version. No alternate writer for this key exists in the checked repository.
+
+This still does not attribute the 14:17 v5 write to e4. The coordinator
+diagnostics below still report the 12:17 publication, and the snapshot has no
+producer release identity. The deployment did not set a Durable Object code
+update override; Cloudflare's default is deferred for up to 300 seconds, not
+the 22 minutes between deployment and observation. See
+[Cloudflare's code-update behavior](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/).
+Worker observability is disabled in the deployed configuration, so the
+available evidence cannot distinguish an out-of-band writer from an unexpected
+runtime/data-path discrepancy. Do not treat the 14:47 nominal cron or a future
+timestamp alone as proof; keep the served-v6/443 criterion open until a normal
+publication and its producer are verified.
 
 The response reported refresh state `idle`, last start
 `2026-11-29T12:17:26.981Z`, next allowed
@@ -82,8 +106,9 @@ and a `403` is not evidence that protections are absent; no rate limiter was
 added. L2-06 remains deferred: the retained profile does not establish a V8
 isolate-heap peak or production memory-limit safety. Neither item is reported
 as fixed. The #735 policy and monthly human-review mechanism are shipped, but
-the latest served snapshot remains v5 pending normal publication; this receipt
-does not force or claim that transition.
+the latest observed snapshot is newly timestamped v5/449 and its writer is
+unresolved. The served-v6/443 criterion remains open; this receipt does not
+force or claim that transition.
 
 ### Application-review remediation release (#746)
 

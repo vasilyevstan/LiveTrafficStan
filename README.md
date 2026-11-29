@@ -25,9 +25,13 @@ The approved #735 curation policy is implemented as a bundled v6 reference and
 a monthly create-only human-review reminder; it does not mutate membership or
 fetch provider data. The existing 300 km runtime floor, 24-hour expiry, and
 two-hour refresh remain unchanged. The latest read-only production observation
-still served a v5 reference with 449 records, so v6 is not claimed as the
-published snapshot. Cloudflare zone-rule inspection and isolate-memory
-profiling remain blocked/deferred under #746; neither is reported as fixed.
+returned a newly retrieved v5 reference with 449 records after the e4 deploy,
+not the bundled v6/443. The active e4 source's scheduled Durable Object
+producer imports v6, so the observed snapshot's writer is not established by
+the release identity or stale coordinator diagnostics. Keep #735 open until a
+normal v6/443 publication and its producer are verified. Cloudflare zone-rule
+inspection and isolate-memory profiling remain blocked/deferred under #746;
+neither is reported as fixed.
 Later receipt-only documentation commits do not replace this running application.
 
 The map shows its application version, short exact release SHA and UTC build
