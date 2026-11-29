@@ -8,14 +8,26 @@ user accounts or a server-side vessel history archive.
 
 Public production: <https://trackstan.xyz>
 
-**Application-review remediations (2026-11-29, #746):** the twenty accepted
-correctness, lifecycle, test, bundle-budget, dependency, and release-contract
-items in #747–#764 are deployed from application SHA
-`5832cb0fab6b5a39d172249b3ca72927615588fb`. The
-[release receipt](docs/hosting-and-deployment.md#application-review-remediation-release-746)
-records exact validation, production smoke, static-byte identity, and rollback
-versions. The separate #735 curation policy, deployed-zone protection evidence,
-and native workerd profiling remain blocked/deferred, not completed fixes.
+**Current production release (2026-11-29, #746/#735):** checked release
+[#771](https://github.com/vasilyevstan/LiveTrafficStan/pull/771) merged `dev`
+head `8c932d8fb572172f5f79009a4b1ac2f6aac63dad` as running application/Worker
+SHA `e4fbef103189585c34e19dc98a0179c26240beb5`. Exact-head validation
+[46269586721](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269586721),
+canonical `push:main` validation
+[46269768386](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269768386),
+and serialized production deployment
+[46269960819](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269960819)
+passed. The [release receipt](docs/hosting-and-deployment.md#application-review-and-curation-follow-up-release-746-735)
+records the post-relay smoke, static-byte identity, relay evidence, and rollback
+versions.
+
+The approved #735 curation policy is implemented as a bundled v6 reference and
+a monthly create-only human-review reminder; it does not mutate membership or
+fetch provider data. The existing 300 km runtime floor, 24-hour expiry, and
+two-hour refresh remain unchanged. The latest read-only production observation
+still served a v5 reference with 449 records, so v6 is not claimed as the
+published snapshot. Cloudflare zone-rule inspection and isolate-memory
+profiling remain blocked/deferred under #746; neither is reported as fixed.
 Later receipt-only documentation commits do not replace this running application.
 
 The map shows its application version, short exact release SHA and UTC build
