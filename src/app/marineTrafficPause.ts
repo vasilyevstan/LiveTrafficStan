@@ -5,7 +5,8 @@ export const marineTrafficPause = (
   hidden: boolean,
   online: boolean,
   intentionallyPaused: boolean,
+  viewportIneligible = false,
 ) => ({
-  networkPaused: hidden || !online || intentionallyPaused,
+  networkPaused: hidden || !online || intentionallyPaused || viewportIneligible,
   viewportPaused: query === null,
 })

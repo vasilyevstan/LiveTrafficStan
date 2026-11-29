@@ -18,6 +18,13 @@ describe('marine traffic pause composition', () => {
     })
   })
 
+  it('pauses the network only for an explicitly ineligible viewport', () => {
+    expect(marineTrafficPause(null, false, true, false, false).networkPaused)
+      .toBe(false)
+    expect(marineTrafficPause(null, false, true, false, true).networkPaused)
+      .toBe(true)
+  })
+
   it('still pauses the network for visibility, offline, and intentional capture reasons', () => {
     expect(marineTrafficPause(null, true, true, false).networkPaused).toBe(true)
     expect(marineTrafficPause(null, false, false, false).networkPaused).toBe(true)
