@@ -178,4 +178,26 @@ describe('production deployment workflow', () => {
     expect(workflow).not.toContain('wrangler secret put')
     expect(workflow).toContain('"${{ inputs.starlink_catalog_enabled }}"\n          "${{ inputs.airport_boards_enabled }}"')
   })
+
+  it('records the active Cloudflare version and verified Static Asset identity', () => {
+    expect(workflow).toContain('Capture release build timestamp')
+    expect(workflow).toContain(
+      'VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain(
+      'npx wrangler deployments list --name livetrafficstan --json',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-active-worker-version.mjs',
+    )
+    expect(workflow).toContain(
+      'ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || \'unverified\' }}',
+    )
+    expect(workflow).toContain(
+      'INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || \'unavailable\' }}',
+    )
+    expect(workflow).toContain(
+      'SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || \'unavailable\' }}',
+    )
+  })
 })

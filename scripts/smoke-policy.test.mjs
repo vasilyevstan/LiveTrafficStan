@@ -35,6 +35,7 @@ import {
   verifyTargetOrbitalCatalog,
   verifyTargetStarlinkCatalog,
   waitForExpectedWorkerRelease,
+  verifyStaticAssetIdentity,
 } from './smoke-policy.mjs'
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -629,6 +630,57 @@ describe('production smoke policy', () => {
       expect((await runProductionSmokeChecks([])).overall).toBe('incomplete')
     })
 
+    it('verifies recorded asset hashes and explicitly distinguishes unknown byte identity', () => {
+      const indexSha256 = 'a'.repeat(64)
+      const serviceWorkerSha256 = 'b'.repeat(64)
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'build',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: indexSha256,
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'build-verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'recorded',
+          indexSha256,
+          serviceWorkerSha256,
+          expectedIndexSha256: indexSha256,
+          expectedServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'recorded-verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'unverified',
+          indexSha256,
+          serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'byte-identity-unverified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(() =>
+        verifyStaticAssetIdentity({
+          mode: 'recorded',
+          indexSha256,
+          serviceWorkerSha256,
+          expectedIndexSha256: 'c'.repeat(64),
+          expectedServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toThrow('Restored Static Assets do not match the release receipt')
+    })
+
     it('writes the same bounded escaped report to stdout and Actions and propagates write errors', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'smoke-report-'))
       try {
@@ -649,6 +701,43 @@ describe('production smoke policy', () => {
         expect(unsafe.results[0].diagnostic.length).toBe(512)
         expect(formatProductionSmokeReport(unsafe, 'https://app.example', releaseSha))
           .toContain(' \\| &lt;script&gt;\\`')
+      } finally {
+        rmSync(directory, { recursive: true })
+      }
+    })
+
+    it('records static asset hashes and the exact identity status in the report outputs', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'smoke-asset-identity-'))
+      try {
+        const result = await runProductionSmokeChecks([
+          { name: 'Static assets', run: async () => undefined },
+        ])
+        const identity = {
+          status: 'byte-identity-unverified',
+          indexSha256: 'a'.repeat(64),
+          serviceWorkerSha256: 'b'.repeat(64),
+        }
+        const summaryPath = join(directory, 'summary')
+        const outputPath = join(directory, 'output')
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+        await writeProductionSmokeReport({
+          result,
+          targetOrigin: 'https://app.example',
+          expectedReleaseSha: releaseSha,
+          staticAssetIdentity: identity,
+          summaryPath,
+          outputPath,
+        })
+        expect(readFileSync(summaryPath, 'utf8')).toContain(
+          'Byte identity: **byte-identity-unverified**',
+        )
+        expect(readFileSync(summaryPath, 'utf8')).toBe(log.mock.calls[0][0])
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          `static_asset_index_sha256=${identity.indexSha256}`,
+        )
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          'static_asset_identity=byte-identity-unverified',
+        )
       } finally {
         rmSync(directory, { recursive: true })
       }
@@ -720,10 +809,10 @@ describe('production smoke policy', () => {
     expect(isRetryableStaticAssetStatus(503)).toBe(true)
     expect(isRetryableStaticAssetStatus(403)).toBe(false)
     expect(smokeScript).toContain(
-      "const remoteIndex = await remoteBytes('/', localIndex)",
+      "const remoteIndex = await remoteBytes('/', localIndex, {",
     )
     expect(smokeScript).toContain(
-      'if (sha256(bytes) === expectedHash)',
+      'if (!matchBytes || sha256(bytes) === expectedHash)',
     )
   })
 

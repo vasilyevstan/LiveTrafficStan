@@ -15,6 +15,18 @@ on:
         description: Cloudflare Worker version ID to restore
         required: true
         type: string
+      target_index_sha256:
+        description: Recorded target index.html SHA-256; omit only for historical targets without hashes
+        required: false
+        type: string
+      target_sw_sha256:
+        description: Recorded target sw.js SHA-256; omit only for historical targets without hashes
+        required: false
+        type: string
+      target_release_timestamp:
+        description: Exact VITE_RELEASE_TIMESTAMP from the target deployment receipt
+        required: false
+        type: string
       deployment_url:
         description: Exact public production URL to smoke after rollback
         required: true
@@ -90,6 +102,9 @@ jobs:
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           TARGET_SHA: ${{ inputs.target_sha }}
           TARGET_VERSION_ID: ${{ inputs.target_version_id }}
+          TARGET_INDEX_SHA256: ${{ inputs.target_index_sha256 }}
+          TARGET_SW_SHA256: ${{ inputs.target_sw_sha256 }}
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "Production rollbacks must use the main workflow." >&2
@@ -106,6 +121,19 @@ jobs:
           if [[ ! "$TARGET_VERSION_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
             echo "The target Cloudflare version ID is invalid." >&2
             exit 1
+          fi
+          if [[ -n "$TARGET_INDEX_SHA256" || -n "$TARGET_SW_SHA256" ]]; then
+            if [[ ! "$TARGET_INDEX_SHA256" =~ ^[0-9a-f]{64}$ || ! "$TARGET_SW_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Both target Static Asset SHA-256 values must be supplied together." >&2
+              exit 1
+            fi
+          fi
+          if [[ -n "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            if ! normalized_timestamp="$(date -u -d "$TARGET_RELEASE_TIMESTAMP" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" ||
+              [[ "$normalized_timestamp" != "$TARGET_RELEASE_TIMESTAMP" ]]; then
+              echo "The target release timestamp must be a canonical UTC timestamp." >&2
+              exit 1
+            fi
           fi
           if [[ ! "$DEPLOYMENT_URL" =~ ^https://[A-Za-z0-9.-]+/?$ ]]; then
             echo "The deployment URL must be an HTTPS origin without a path." >&2
@@ -141,6 +169,8 @@ jobs:
           cp scripts/smoke-policy.mjs "$RUNNER_TEMP/smoke-policy.mjs"
           cp scripts/resolve-orbital-version-state.mjs "$RUNNER_TEMP/resolve-orbital-version-state.mjs"
           cp scripts/resolve-starlink-version-state.mjs "$RUNNER_TEMP/resolve-starlink-version-state.mjs"
+          cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"
+          cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
           cp scripts/prepare-orbital-rollback-config.mjs "$RUNNER_TEMP/prepare-orbital-rollback-config.mjs"
           cp scripts/prepare-production-secrets.mjs "$RUNNER_TEMP/prepare-production-secrets.mjs"
           cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"
@@ -186,6 +216,23 @@ jobs:
           echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
           echo "starlink_enabled=$starlink_enabled" >> "$GITHUB_OUTPUT"
 
+      - name: Resolve target object-sharing state
+        id: target-object-sharing
+        run: >-
+          node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
+          "$RUNNER_TEMP/target-version.json"
+          "$GITHUB_OUTPUT"
+
+      - name: Validate compatible target build inputs
+        if: steps.target-orbital.outputs.enabled == 'false' && inputs.target_index_sha256 != ''
+        env:
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
+        run: |
+          if [[ -z "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            echo "A compatible redeploy with recorded hashes requires the target release timestamp." >&2
+            exit 1
+          fi
+
       - name: Build target application
         if: inputs.artifact == 'application'
         env:
@@ -196,6 +243,8 @@ jobs:
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
           MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
           AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
         run: |
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" == "true" ]]; then
             export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"
@@ -212,7 +261,11 @@ jobs:
             echo "Target source does not support airport boards." >&2
             exit 1
           fi
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          if [[ -n "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            export VITE_RELEASE_TIMESTAMP="$TARGET_RELEASE_TIMESTAMP"
+          else
+            export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          fi
           npm run build
 
       - name: Build target PWA retirement artifact
@@ -225,6 +278,8 @@ jobs:
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
           MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
           AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
         run: |
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" == "true" ]]; then
             export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"
@@ -241,11 +296,28 @@ jobs:
             echo "Target source does not support airport boards." >&2
             exit 1
           fi
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          if [[ -n "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            export VITE_RELEASE_TIMESTAMP="$TARGET_RELEASE_TIMESTAMP"
+          else
+            export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          fi
           npm run build:pwa-retire
 
       - name: Check exact rollback bundle
         run: npm run check:deploy
+
+      - name: Verify compatible rollback build against receipt
+        if: steps.target-orbital.outputs.enabled == 'false' && inputs.target_index_sha256 != ''
+        env:
+          TARGET_INDEX_SHA256: ${{ inputs.target_index_sha256 }}
+          TARGET_SW_SHA256: ${{ inputs.target_sw_sha256 }}
+        run: |
+          index_sha256="$(sha256sum dist/index.html | cut -d' ' -f1)"
+          sw_sha256="$(sha256sum dist/sw.js | cut -d' ' -f1)"
+          if [[ "$index_sha256" != "$TARGET_INDEX_SHA256" || "$sw_sha256" != "$TARGET_SW_SHA256" ]]; then
+            echo "Compatible rollback build does not match the recorded target Static Asset hashes." >&2
+            exit 1
+          fi
 
       - name: Restore current smoke policy
         run: |
@@ -261,6 +333,8 @@ jobs:
           --wrapper "$RUNNER_TEMP/orbital-rollback-worker.ts"
           --marine-enabled "${{ inputs.marine_supplement_enabled }}"
           --airport-boards-enabled "${{ inputs.airport_boards_enabled }}"
+          --object-sharing-enabled "${{ steps.target-object-sharing.outputs.enabled }}"
+          --object-shares-database-id "${{ steps.target-object-sharing.outputs.database-id }}"
 
       - name: Prepare compatible rollback secrets
         if: steps.target-orbital.outputs.enabled == 'false' && (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled)
@@ -329,6 +403,23 @@ jobs:
           fi
           npx wrangler triggers deploy --config "$config"
 
+      - name: Verify active Cloudflare version
+        id: active-version
+        if: steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPECTED_VERSION_ID: ${{ steps.target-orbital.outputs.enabled == 'true' && inputs.target_version_id || '' }}
+        run: |
+          npx wrangler deployments list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/active-deployments.json"
+          version_id="$(
+            node "$RUNNER_TEMP/resolve-active-worker-version.mjs" \
+              "$RUNNER_TEMP/active-deployments.json" \
+              "$EXPECTED_VERSION_ID"
+          )"
+          echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
+
       - name: Smoke rolled-back application
         id: smoke
         run: >-
@@ -339,6 +430,9 @@ jobs:
           "${{ steps.target-orbital.outputs.enabled }}"
           "${{ steps.target-orbital.outputs.starlink_enabled }}"
           "${{ inputs.airport_boards_enabled }}"
+          "${{ inputs.target_index_sha256 != '' && 'recorded' || 'unverified' }}"
+          "${{ inputs.target_index_sha256 }}"
+          "${{ inputs.target_sw_sha256 }}"
 
       - name: Record rollback
         if: always() && steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
@@ -346,14 +440,24 @@ jobs:
           DEPLOYMENT_URL: ${{ inputs.deployment_url }}
           TARGET_SHA: ${{ inputs.target_sha }}
           TARGET_VERSION_ID: ${{ inputs.target_version_id }}
+          ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          ASSET_IDENTITY: ${{ steps.smoke.outputs.static_asset_identity || 'unverified' }}
+          INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || 'unavailable' }}
+          SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || 'unavailable' }}
         run: |
           {
             echo "### LiveTrafficStan production rollback"
             echo
             echo "- Target SHA: \`$TARGET_SHA\`"
-            echo "- Target Cloudflare version: \`$TARGET_VERSION_ID\`"
+            echo "- Requested target Cloudflare version: \`$TARGET_VERSION_ID\`"
+            echo "- Active Cloudflare version: \`$ACTIVE_VERSION_ID\`"
+            if [[ "$SMOKE_RESULT" == "passed" ]]; then
+              echo "- Target release SHA: \`$TARGET_SHA\` (verified by smoke)"
+            else
+              echo "- Target release SHA: \`$TARGET_SHA\` (smoke verification: $SMOKE_RESULT)"
+            fi
             echo "- Artifact: \`${{ inputs.artifact }}\`"
             echo "- Aircraft delivery: \`${{ inputs.aircraft_delivery }}\`"
             echo "- Aircraft endpoint explicitly set: \`${{ inputs.aircraft_endpoint_explicit }}\`"
@@ -365,4 +469,10 @@ jobs:
             echo "- URL: $DEPLOYMENT_URL"
             echo "- Rollback: completed"
             echo "- Smoke: $SMOKE_RESULT (step $SMOKE_OUTCOME)"
+            echo "- Static Asset byte identity: \`$ASSET_IDENTITY\`"
+            echo "- index.html SHA-256: \`$INDEX_SHA256\`"
+            echo "- sw.js SHA-256: \`$SERVICE_WORKER_SHA256\`"
+            if [[ "$ASSET_IDENTITY" == "byte-identity-unverified" ]]; then
+              echo "- Historical target has no recorded Static Asset hashes; byte identity is unverified."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

@@ -175,4 +175,48 @@ describe('production rollback workflow', () => {
     expect(smoke).toContain("{ name: 'Airport boards', run: verifyAirportBoardBoundary }")
     expect(smoke).toContain("new URL('/api/airports/board?icao=invalid', baseUrl)")
   })
+
+  it('verifies the active rollback version and recorded Static Asset identity', () => {
+    expect(workflow).toContain('target_index_sha256:')
+    expect(workflow).toContain('target_sw_sha256:')
+    expect(workflow).toContain('target_release_timestamp:')
+    expect(workflow).toContain('Both target Static Asset SHA-256 values must be supplied together.')
+    expect(workflow).toContain('Validate compatible target build inputs')
+    expect(workflow).toContain('Verify compatible rollback build against receipt')
+    expect(workflow).toContain("&& 'recorded' || 'unverified'")
+    expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
+    expect(workflow).toContain('EXPECTED_VERSION_ID:')
+    expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
+    expect(workflow).toContain('steps.target-object-sharing.outputs.database-id')
+    expect(workflow).toContain(
+      'cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+    )
+    expect(workflow).toContain(
+      'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+    )
+    const targetCheckout = workflow.indexOf('git checkout --detach "$TARGET_SHA"')
+    expect(targetCheckout).toBeGreaterThanOrEqual(0)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(workflow).toContain(
+      'VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}',
+    )
+    expect(workflow).toContain(
+      'Historical target has no recorded Static Asset hashes; byte identity is unverified.',
+    )
+  })
 })

@@ -4008,20 +4008,32 @@ bootstrap.
 For an initial deployment:
 
 - record the exact source SHA and first known-good version ID;
+- retain the deployment summary's active Cloudflare version ID, release build
+  timestamp, and verified `index.html`/`sw.js` SHA-256 values;
 - record the previous version as `none - bootstrap`;
 - a same-platform prior-version rollback cannot yet be demonstrated.
 
 After a subsequent version exists:
 
-1. record the prior known-good version before promotion;
+1. record the prior known-good version and its deployment summary before
+   promotion;
 2. dispatch `.github/workflows/rollback-production.yml` from `main` with the
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
    public origin, artifact kind, aircraft-delivery mode, whether that target
-   build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target version's two
-   existing browser feature flags;
+   build explicitly set `VITE_AIRCRAFT_ENDPOINT`, the target version's two
+   existing browser feature flags, and the recorded `index.html`/`sw.js` hashes
+   plus release build timestamp;
 3. rerun the same automated smoke and browser checks;
 4. keep production operations serialized;
 5. record the restored version and evidence.
+
+New deployment summaries include the active Cloudflare version ID, exact
+release SHA, build timestamp, and the deployed `index.html` and `sw.js` hashes.
+Those hashes are marked verified only after the production smoke compares the
+published bytes with the validated build. For a historical target without
+recorded hashes, leave both hash inputs blank; rollback still verifies the
+active Cloudflare version ID and release SHA, but explicitly records that byte
+identity is unverified.
 
 The rollback workflow shares the `production-deployment` concurrency group and
 protected `production` environment with the deployment workflow. It rejects a
@@ -4043,11 +4055,16 @@ old version directly because that would orphan the SQLite Durable Object
 class. The workflow instead rebuilds the exact target source and assets behind
 an unreachable compatibility export: the coordinator class remains declared
 without a binding or Cron, preserving its namespace while target runtime
-behavior stays disabled. Both paths require the same production smoke with the
-target release SHA. The workflow never trusts a separately remembered orbital
-checkbox. Restoring the latest known-good version uses the same workflow as a
-second serialized operation; production must never be left on the older
-version merely to preserve rollback evidence.
+behavior stays disabled. The compatible build takes the object-sharing flag
+and D1 binding from the selected Cloudflare version and uses the recorded
+release timestamp. When receipt hashes are available, the built `index.html`
+and `sw.js` must match them before publication. After either path, the workflow
+resolves the latest 100% Cloudflare deployment; the direct version rollback
+must match the requested version ID. Both paths then require the same
+production smoke with the target release SHA. The workflow never trusts a
+separately remembered orbital checkbox. Restoring the latest known-good
+version uses the same workflow as a second serialized operation; production
+must never be left on the older version merely to preserve rollback evidence.
 
 Cron triggers are deployment-level state rather than safely assumed to follow
 a version rollback. After `wrangler rollback`, the workflow explicitly applies

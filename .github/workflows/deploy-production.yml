@@ -176,6 +176,11 @@ jobs:
         if: inputs.starlink_catalog_enabled
         run: npm run check:starlink-catalog -- --require-bootstrap
 
+      - name: Capture release build timestamp
+        id: release-metadata
+        run: |
+          echo "release-timestamp=$(date -u +'%Y-%m-%dT%H:%M:%SZ')" >> "$GITHUB_OUTPUT"
+
       - name: Build application
         if: inputs.artifact == 'application'
         env:
@@ -186,9 +191,8 @@ jobs:
           VITE_MARINE_SUPPLEMENT_ENABLED: ${{ inputs.marine_supplement_enabled }}
           VITE_AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
           VITE_OBJECT_SHARING_ENABLED: ${{ env.OBJECT_SHARING_ENABLED }}
-        run: |
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          npm run build
+          VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
+        run: npm run build
 
       - name: Build PWA retirement artifact
         if: inputs.artifact == 'pwa-retirement'
@@ -200,9 +204,8 @@ jobs:
           VITE_MARINE_SUPPLEMENT_ENABLED: ${{ inputs.marine_supplement_enabled }}
           VITE_AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
           VITE_OBJECT_SHARING_ENABLED: ${{ env.OBJECT_SHARING_ENABLED }}
-        run: |
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
-          npm run build:pwa-retire
+          VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
+        run: npm run build:pwa-retire
 
       - name: Check exact deployment bundle
         run: npm run check:deploy
@@ -309,6 +312,21 @@ jobs:
             --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
             ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled || (inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track')) && format('--secrets-file {0}/wrangler-production-secrets.json', runner.temp) || '' }}
 
+      - name: Resolve active Cloudflare version
+        id: active-version
+        if: steps.deploy.outcome == 'success'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          npx wrangler deployments list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/active-deployments.json"
+          version_id="$(
+            node scripts/resolve-active-worker-version.mjs \
+              "$RUNNER_TEMP/active-deployments.json"
+          )"
+          echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
+
       - name: Remove production secrets file
         if: always()
         env:
@@ -333,11 +351,18 @@ jobs:
           RELEASE_SHA: ${{ inputs.sha }}
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
+          RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
+          ASSET_IDENTITY: ${{ steps.smoke.outputs.static_asset_identity || 'unverified' }}
+          INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || 'unavailable' }}
+          SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || 'unavailable' }}
         run: |
           {
             echo "### LiveTrafficStan production deployment"
             echo
             echo "- SHA: \`$RELEASE_SHA\`"
+            echo "- Active Cloudflare version ID: \`$ACTIVE_VERSION_ID\`"
+            echo "- Release build timestamp: \`$RELEASE_TIMESTAMP\`"
             echo "- Artifact: \`${{ inputs.artifact }}\`"
             echo "- Aircraft delivery: \`${{ inputs.aircraft_delivery }}\`"
             echo "- Aircraft photos enabled: \`${{ inputs.aircraft_photo_enabled }}\`"
@@ -354,6 +379,9 @@ jobs:
             echo "- URL: $DEPLOYMENT_URL"
             echo "- Publication: completed"
             echo "- Smoke: $SMOKE_RESULT (step $SMOKE_OUTCOME)"
+            echo "- Static Asset byte identity: \`$ASSET_IDENTITY\`"
+            echo "- index.html SHA-256: \`$INDEX_SHA256\`"
+            echo "- sw.js SHA-256: \`$SERVICE_WORKER_SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Flag rollback requirement
