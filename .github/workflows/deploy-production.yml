@@ -210,6 +210,12 @@ jobs:
       - name: Check exact deployment bundle
         run: npm run check:deploy
 
+      - name: Capture release Static Asset hashes
+        id: release-assets
+        run: |
+          echo "index-sha256=$(sha256sum dist/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "sw-sha256=$(sha256sum dist/sw.js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Resolve orbital KV namespace
         id: orbital-kv
         if: inputs.orbital_catalog_enabled
@@ -260,6 +266,9 @@ jobs:
           STARLINK_ENABLED: ${{ inputs.starlink_catalog_enabled }}
           MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
           AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          INDEX_SHA256: ${{ steps.release-assets.outputs.index-sha256 }}
+          SERVICE_WORKER_SHA256: ${{ steps.release-assets.outputs.sw-sha256 }}
+          RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
         run: >-
           npx wrangler deploy
           --dry-run
@@ -270,6 +279,9 @@ jobs:
           --var "STARLINK_CATALOG_ENABLED:$STARLINK_ENABLED"
           --var "MARINE_SUPPLEMENT_ENABLED:$MARINE_ENABLED"
           --var "AIRPORT_BOARDS_ENABLED:$AIRPORT_BOARDS_ENABLED"
+          --var "RELEASE_INDEX_SHA256:$INDEX_SHA256"
+          --var "RELEASE_SW_SHA256:$SERVICE_WORKER_SHA256"
+          --var "RELEASE_TIMESTAMP:$RELEASE_TIMESTAMP"
           --outdir "$RUNNER_TEMP/worker-dry-run"
 
       - name: Prepare production secrets file
@@ -312,6 +324,9 @@ jobs:
             --var STARLINK_CATALOG_ENABLED:${{ inputs.starlink_catalog_enabled }}
             --var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}
             --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
+            --var RELEASE_INDEX_SHA256:${{ steps.release-assets.outputs.index-sha256 }}
+            --var RELEASE_SW_SHA256:${{ steps.release-assets.outputs.sw-sha256 }}
+            --var RELEASE_TIMESTAMP:${{ steps.release-metadata.outputs.release-timestamp }}
             ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled || (inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track')) && format('--secrets-file {0}/wrangler-production-secrets.json', runner.temp) || '' }}
             --tag copilot-${{ github.run_id }}-${{ github.run_attempt }}
             --message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} deploy to ${{ inputs.sha }}"
@@ -333,6 +348,9 @@ jobs:
           EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}
           DEPLOYMENT_TAG: copilot-${{ github.run_id }}-${{ github.run_attempt }}
           TARGET_SHA: ${{ inputs.sha }}
+          INDEX_SHA256: ${{ steps.release-assets.outputs.index-sha256 }}
+          SERVICE_WORKER_SHA256: ${{ steps.release-assets.outputs.sw-sha256 }}
+          RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
         run: |
           npx wrangler versions list --name livetrafficstan --json \
             > "$RUNNER_TEMP/worker-versions.json"
@@ -354,6 +372,12 @@ jobs:
           node scripts/resolve-target-release-sha.mjs \
             "$RUNNER_TEMP/active-version.json" \
             "$TARGET_SHA"
+          node scripts/resolve-target-static-asset-identity.mjs \
+            "$RUNNER_TEMP/active-version.json" \
+            "$INDEX_SHA256" \
+            "$SERVICE_WORKER_SHA256" \
+            "$RELEASE_TIMESTAMP" \
+            "$GITHUB_OUTPUT"
           echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
 
       - name: Remove production secrets file

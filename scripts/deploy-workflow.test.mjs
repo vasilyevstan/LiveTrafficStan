@@ -181,6 +181,8 @@ describe('production deployment workflow', () => {
 
   it('records the active Cloudflare version and verified Static Asset identity', () => {
     expect(workflow).toContain('Capture release build timestamp')
+    expect(workflow).toContain('Capture release Static Asset hashes')
+    expect(workflow).toContain('id: release-assets')
     expect(workflow).toContain(
       'VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}',
     )
@@ -214,6 +216,15 @@ describe('production deployment workflow', () => {
     )
     expect(workflow).toContain(
       'node scripts/resolve-target-release-sha.mjs',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-target-static-asset-identity.mjs',
+    )
+    expect(workflow).toContain('--var "RELEASE_INDEX_SHA256:$INDEX_SHA256"')
+    expect(workflow).toContain('--var "RELEASE_SW_SHA256:$SERVICE_WORKER_SHA256"')
+    expect(workflow).toContain('--var "RELEASE_TIMESTAMP:$RELEASE_TIMESTAMP"')
+    expect(workflow).toContain(
+      '--var RELEASE_INDEX_SHA256:${{ steps.release-assets.outputs.index-sha256 }}',
     )
     expect(workflow).toContain('"https://trackstan.xyz"')
     expect(workflow).toContain('DEPLOYMENT_URL: https://trackstan.xyz')

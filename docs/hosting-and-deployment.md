@@ -4033,9 +4033,10 @@ After a subsequent version exists:
 2. dispatch `.github/workflows/rollback-production.yml` from `main` with the
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
    public origin, artifact kind, aircraft-delivery mode, whether that target
-   build explicitly set `VITE_AIRCRAFT_ENDPOINT`, the target version's two
-   existing browser feature flags, and the recorded `index.html`/`sw.js` hashes
-   plus release build timestamp;
+   build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target version's two
+   existing browser feature flags. The workflow derives release hashes and
+   timestamp from new-version metadata; provide receipt values only when
+   checking older versions without that metadata;
 3. rerun the same automated smoke and browser checks;
 4. keep production operations serialized;
 5. record the restored version and evidence.
@@ -4043,12 +4044,17 @@ After a subsequent version exists:
 New deployment summaries include the active Cloudflare version ID, exact
 release SHA, build timestamp, and the deployed `index.html` and `sw.js` hashes.
 Those hashes are marked verified only after the production smoke compares the
-published bytes with the validated build. For a historical target without
-recorded hashes, leave both hash inputs blank; rollback still verifies the
-active Cloudflare version ID and release SHA, but explicitly records that byte
-identity is unverified. If a historical disabled-orbital target requires a
-compatible redeploy, smoke additionally verifies the published shell against
-the fresh target build while keeping historical byte identity unverified.
+published bytes with the validated build. The same receipt hashes and timestamp
+are attached to the exact Worker version as `RELEASE_INDEX_SHA256`,
+`RELEASE_SW_SHA256`, and `RELEASE_TIMESTAMP`; rollback verifies the metadata
+and uses it even if optional dispatch fields are blank. A historical target
+without version metadata or recorded hashes remains supported: leave both hash
+inputs blank, verify the active Cloudflare version ID and release SHA, and
+explicitly record that byte identity is unverified. If a historical
+disabled-orbital target requires a compatible redeploy, smoke verifies the
+published shell against the fresh target build while keeping historical byte
+identity unverified. The compatible rollback receipt records its effective
+build timestamp and asset hashes on the new Worker version for future recovery.
 
 The rollback workflow shares the `production-deployment` concurrency group and
 protected `production` environment with the deployment workflow. It rejects a

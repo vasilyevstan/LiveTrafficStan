@@ -35,6 +35,7 @@ import {
   verifyTargetOrbitalCatalog,
   verifyTargetStarlinkCatalog,
   waitForExpectedWorkerRelease,
+  verifyStaticAssetResponse,
   verifyStaticAssetIdentity,
 } from './smoke-policy.mjs'
 
@@ -704,6 +705,49 @@ describe('production smoke policy', () => {
       ).toThrow('Restored Static Assets do not match the release receipt')
     })
 
+    it('requires a nonempty HTTP 200 response and HTML for the canonical root', () => {
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          byteLength: 1,
+        }),
+      ).not.toThrow()
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 204,
+          contentType: 'text/html',
+          byteLength: 0,
+        }),
+      ).toThrow('returned unexpected HTTP 204')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'text/html',
+          byteLength: 0,
+        }),
+      ).toThrow('returned an empty body')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'application/octet-stream',
+          byteLength: 1,
+        }),
+      ).toThrow('wrong content type')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/sw.js',
+          status: 200,
+          contentType: 'application/javascript',
+          byteLength: 0,
+        }),
+      ).toThrow('returned an empty body')
+    })
+
     it('writes the same bounded escaped report to stdout and Actions and propagates write errors', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'smoke-report-'))
       try {
@@ -858,6 +902,7 @@ describe('production smoke policy', () => {
     expect(smokeScript).toContain(
       'if (response.status >= 300 && response.status < 400)',
     )
+    expect(smokeScript).toContain('verifyStaticAssetResponse({')
     expect(smokeScript).toContain(
       '`${pathname} redirected with HTTP ${response.status}`',
     )

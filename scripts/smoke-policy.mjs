@@ -549,6 +549,26 @@ export const fetchPrivateRelayWithRetry = async ({
 export const isRetryableStaticAssetStatus = (status) =>
   status === 404 || status >= 500
 
+export const verifyStaticAssetResponse = ({
+  pathname,
+  status,
+  contentType,
+  byteLength,
+}) => {
+  if (status !== 200) {
+    throw new Error(`${pathname} returned unexpected HTTP ${status}`)
+  }
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0) {
+    throw new Error(`${pathname} returned an empty body`)
+  }
+  if (
+    pathname === '/' &&
+    contentType?.split(';', 1)[0].trim().toLowerCase() !== 'text/html'
+  ) {
+    throw new Error('Deployed index.html has the wrong content type')
+  }
+}
+
 export const hasOneYearImmutableCacheControl = (value) => {
   if (typeof value !== 'string') return false
 

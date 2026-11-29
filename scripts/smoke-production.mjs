@@ -23,6 +23,7 @@ import {
   verifyTargetOrbitalCatalog,
   verifyTargetStarlinkCatalog,
   verifyStaticAssetIdentity,
+  verifyStaticAssetResponse,
   waitForExpectedWorkerRelease,
   writeProductionSmokeReport,
 } from './smoke-policy.mjs'
@@ -183,6 +184,12 @@ const remoteBytes = async (
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer())
+    verifyStaticAssetResponse({
+      pathname,
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      byteLength: bytes.byteLength,
+    })
     result = { bytes, headers: response.headers }
     if (!matchBytes || sha256(bytes) === expectedHash) {
       break

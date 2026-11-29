@@ -191,7 +191,19 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain('target_sw_sha256:')
     expect(workflow).toContain('target_release_timestamp:')
     expect(workflow).toContain('Both target Static Asset SHA-256 values must be supplied together.')
+    expect(workflow).toContain('Resolve target Static Asset identity')
+    expect(workflow).toContain(
+      'cp scripts/resolve-target-static-asset-identity.mjs "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"',
+    )
     expect(workflow).toContain('Validate compatible target build inputs')
+    expect(workflow).toContain('Resolve rollback build timestamp')
+    expect(workflow).toContain(
+      'VITE_RELEASE_TIMESTAMP: ${{ steps.rollback-build.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain('Capture compatible rollback Static Asset hashes')
     expect(workflow).toContain('Verify compatible rollback build against receipt')
     expect(workflow).toContain("'compatible-build-unverified'")
     expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
@@ -243,9 +255,22 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain(
       'node "$RUNNER_TEMP/resolve-target-release-sha.mjs"',
     )
+    expect(workflow).toContain(
+      '--var RELEASE_INDEX_SHA256:${{ steps.compatible-assets.outputs.index-sha256 }}',
+    )
+    expect(workflow).toContain(
+      '--var RELEASE_SW_SHA256:${{ steps.compatible-assets.outputs.sw-sha256 }}',
+    )
+    expect(workflow).toContain(
+      '--var RELEASE_TIMESTAMP:${{ steps.rollback-build.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain('echo "- Release build timestamp: \\`$RELEASE_TIMESTAMP\\`"')
     const releaseShaCheck = workflow.indexOf('Verify target version release SHA')
     expect(releaseShaCheck).toBeGreaterThanOrEqual(0)
     expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(workflow.indexOf('name: Resolve target Static Asset identity')).toBeLessThan(
       workflow.indexOf('name: Roll back Cloudflare version'),
     )
     expect(releaseShaCheck).toBeLessThan(
