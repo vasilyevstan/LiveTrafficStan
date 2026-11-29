@@ -248,8 +248,13 @@ jobs:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           PRIOR_KNOWN_GOOD_VERSION_ID: ${{ steps.production-profile.outputs.prior_known_good_version_id }}
         run: |
-          npx wrangler deployments list --name livetrafficstan --json \
-            > "$RUNNER_TEMP/prior-deployments.json"
+          if [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" == "none - bootstrap" ]]; then
+            node scripts/read-worker-deployments.mjs \
+              "$RUNNER_TEMP/prior-deployments.json" --allow-not-found
+          else
+            node scripts/read-worker-deployments.mjs \
+              "$RUNNER_TEMP/prior-deployments.json"
+          fi
           prior_active_version_id="$(
             node scripts/resolve-active-worker-version.mjs \
               "$RUNNER_TEMP/prior-deployments.json" \

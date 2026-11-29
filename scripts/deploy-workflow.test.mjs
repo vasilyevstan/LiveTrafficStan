@@ -229,6 +229,13 @@ describe('production deployment workflow', () => {
 
   it('records the active Cloudflare version and verified Static Asset identity', () => {
     expect(workflow).toContain('- name: Capture prior active and known-good production state')
+    expect(workflow).toContain(
+      'if [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" == "none - bootstrap" ]]; then',
+    )
+    expect(workflow).toContain(
+      '"$RUNNER_TEMP/prior-deployments.json" --allow-not-found',
+    )
+    expect(workflow).toContain('node scripts/read-worker-deployments.mjs')
     expect(workflow).toContain('node scripts/record-prior-worker-state.mjs')
     expect(workflow).toContain('prior_known_good_version_id:')
     expect(workflow).toContain('Prior active Cloudflare version ID:')
