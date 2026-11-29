@@ -2,6 +2,7 @@ import { DurableObject } from 'cloudflare:workers'
 import {
   refreshOrbitalCatalog,
   ORBITAL_REFRESH_INTERVAL_MS,
+  ORBITAL_TOTAL_REFRESH_TIMEOUT_MS,
   ORBITAL_SOURCES,
   type OrbitalCatalogEnvironment,
   type OrbitalRefreshCompletion,
@@ -86,7 +87,7 @@ const upstreamSources = new Set<string>(
 
 interface OrbitalRefreshStatus {
   kind: 'status'
-  phase: 'never-started' | 'in-progress' | 'blocked' | 'idle'
+  phase: 'never-started' | 'in-progress' | 'stuck' | 'blocked' | 'idle'
   lastStartedAtMs: number | null
   nextAllowedAtMs: number | null
   blockedStatus: number | null
@@ -267,6 +268,16 @@ const validateStarlinkState = (row: StarlinkRefreshStateRow) => {
   return row
 }
 
+const isRefreshStuck = (
+  current: RefreshStateRow | undefined,
+  recovery: RecoveryStateRow | undefined,
+  nowMs: number,
+) =>
+  current !== undefined &&
+  current.attemptId !== null &&
+  recovery?.phase !== 'held' &&
+  nowMs - current.lastStartedAtMs >= ORBITAL_TOTAL_REFRESH_TIMEOUT_MS
+
 class SqlOrbitalRefreshCoordinator implements OrbitalRefreshCoordinator {
   private readonly storage: DurableObjectStorage
   private readonly recoveryEnabled: boolean
@@ -393,7 +404,7 @@ class SqlOrbitalRefreshCoordinator implements OrbitalRefreshCoordinator {
         : recovery?.phase === 'held'
           ? 'blocked'
         : current.attemptId !== null
-          ? 'in-progress'
+          ? isRefreshStuck(current, recovery, Date.now()) ? 'stuck' : 'in-progress'
           : current.blockedStatus !== null || current.nextAllowedAtMs === Number.MAX_SAFE_INTEGER
             ? 'blocked'
             : 'idle',
@@ -429,6 +440,13 @@ class SqlOrbitalRefreshCoordinator implements OrbitalRefreshCoordinator {
           return {
             kind: 'blocked',
             status: current.blockedStatus,
+          }
+        }
+        if (isRefreshStuck(current, recovery, nowMs)) {
+          console.warn('Orbital refresh attempt is stuck; committed fence retained')
+          return {
+            kind: 'unavailable',
+            reason: 'Orbital refresh attempt is stuck, committed fence requires investigation',
           }
         }
         const operationalNextAllowedAtMs = reviewedRecovery && current
@@ -929,7 +947,7 @@ export const withOrbitalRefreshStatus = async (
     if (
       status.kind !== 'status' ||
       typeof status.phase !== 'string' ||
-      !['never-started', 'in-progress', 'blocked', 'idle'].includes(
+      !['never-started', 'in-progress', 'stuck', 'blocked', 'idle'].includes(
         status.phase,
       )
     ) throw new Error('Coordinator status invalid')

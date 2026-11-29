@@ -217,6 +217,7 @@ export type OrbitalRefreshReservation =
   | { kind: 'admitted'; attemptId: string }
   | { kind: 'not-due'; nextAllowedAtMs: number }
   | { kind: 'blocked'; status: number }
+  | { kind: 'unavailable'; reason: string }
 
 export type OrbitalRefreshCompletion =
   | {
@@ -2108,12 +2109,7 @@ export const refreshOrbitalCatalog = async (
       reason: 'Could not persist the provider start gate',
     }
   }
-  if (reservation.kind === 'blocked') {
-    return reservation
-  }
-  if (reservation.kind === 'not-due') {
-    return reservation
-  }
+  if (reservation.kind !== 'admitted') return reservation
 
   const ordinaryNextAllowedAtMs =
     nowMs + ORBITAL_REFRESH_INTERVAL_MS

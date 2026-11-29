@@ -1297,7 +1297,7 @@ attempt sequence, `Retry-After`/`nextAllowedAt`, terminal block, and cadence.
 
 Both existing catalog GET routes expose bounded read-only producer diagnostics
 in `X-LiveTrafficStan-Orbital-Refresh-*` headers. `State` distinguishes
-`never-started`, `in-progress`, `blocked`, `idle`, and unavailable diagnostics;
+`never-started`, `in-progress`, `stuck`, `blocked`, `idle`, and unavailable diagnostics;
 `Blocked-Status`, `Last-Started`, `Next-Allowed`, and the Starlink deadline
 headers describe the persisted gate without exposing attempt IDs. `idle`
 does not prove that a Cron trigger exists or has run. The maximum-safe-integer
@@ -1306,6 +1306,15 @@ actor's private GET status method: it makes no provider request, reserves no
 attempt, changes no admission row, and cannot clear a lock or terminal block.
 Diagnostic failures are explicitly warned and marked unavailable without
 altering the valid catalog body, ETag, HTTP status or expiry rules.
+
+An active attempt still fenced at the 90-second refresh deadline is `stuck`.
+Later Cron executions report unavailable rather than successful not-due skips,
+and log that the committed fence is retained. KV publication or completion
+persistence may outlive the upstream deadline. Stuck detection is read-only:
+it never expires, unlocks or deletes the fence, changes source deadlines, or
+overwrites the last admitted outcome. The original attempt may still finish;
+otherwise investigate the unresolved persistence before any reviewed recovery.
+An intentional held recovery remains `blocked`, not `stuck`.
 
 `Last-Outcome`, `Last-Outcome-Started`, and `Last-Outcome-Completed` describe
 the most recent admitted attempt whose result was recorded, separately from

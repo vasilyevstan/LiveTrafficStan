@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ORBITAL_CATALOG_KEY,
   ORBITAL_REFRESH_INTERVAL_MS,
+  ORBITAL_TOTAL_REFRESH_TIMEOUT_MS,
   ORBITAL_SOURCES,
   ORBITAL_UPSTREAM_TIMEOUT_MS,
   type OrbitalCatalogFetch,
@@ -19,6 +20,7 @@ import {
   STARLINK_COORDINATOR_STATE_SCHEMA_VERSION,
   OrbitalCatalogCoordinator,
   withOrbitalRefreshStatus,
+  runScheduledOrbitalCatalogRefresh,
 } from './orbitalCatalogCoordinator.js'
 import {
   STARLINK_BOOTSTRAP_GP_RETRIEVED_AT_MS,
@@ -543,6 +545,110 @@ describe('orbital catalog coordinator', () => {
     expect(storage.recoveryState).toBeUndefined()
     expect(fetchImpl).not.toHaveBeenCalled()
   })
+
+  it.each(['pending publication', 'failed completion'] as const)(
+    'reports a stuck native refresh without releasing its committed fence: %s',
+    async (failure) => {
+      vi.useFakeTimers()
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const at = SPACE_TRACK_GP_INITIAL_NOT_BEFORE_MS + ORBITAL_REFRESH_INTERVAL_MS
+      vi.setSystemTime(at)
+      const storage = new FakeStorage()
+      storage.failOutcomeWrite = failure === 'failed completion'
+      const previousOutcome = previousChildFailure(at)
+      storage.values.set(ORBITAL_COORDINATOR_LAST_OUTCOME_KEY, previousOutcome)
+      const catalog = new MemoryKv()
+      let markPublicationStarted = () => {}
+      const publicationStarted = new Promise<void>((resolve) => { markPublicationStarted = resolve })
+      let releasePublication = () => {}
+      const publicationGate = new Promise<void>((resolve) => { releasePublication = resolve })
+      const put = vi.spyOn(catalog, 'put').mockImplementation(async (key, value) => {
+        markPublicationStarted()
+        if (failure === 'pending publication') await publicationGate
+        catalog.values.set(key, value)
+      })
+      const native = starlinkGpRecords.map((record) => ({
+        ...record,
+        OBJECT_NAME: `STARLINK-${record.NORAD_CAT_ID}`,
+        OBJECT_TYPE: 'PAYLOAD',
+        EPOCH: new Date(at - 60_000).toISOString().replace('Z', ''),
+        DECAY_DATE: null,
+      }))
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input) === SPACE_TRACK_LOGIN_URL
+        ? new Response('""', { headers: { 'Set-Cookie': 'session=private; Path=/; Secure' } })
+        : Response.json(native))
+      vi.stubGlobal('fetch', fetchImpl)
+      const first = createCoordinator(storage, catalog, true, 'space-track').fetch(request())
+      await publicationStarted
+      if (failure === 'failed completion') {
+        expect((await first).status).toBe(503)
+      }
+      const fence = structuredClone(storage.state)
+      const starlinkFence = structuredClone(storage.starlinkState)
+      expect(fence).toMatchObject({
+        attemptId: `${at}:1`, attemptSequence: 1,
+        lastStartedAtMs: at, nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+      })
+      for (const elapsed of [
+        ORBITAL_TOTAL_REFRESH_TIMEOUT_MS - 1,
+        ORBITAL_TOTAL_REFRESH_TIMEOUT_MS,
+        ORBITAL_REFRESH_INTERVAL_MS,
+        7 * 24 * 60 * 60_000,
+      ]) {
+        await vi.advanceTimersByTimeAsync(elapsed - (Date.now() - at))
+        const coordinator = createCoordinator(storage, catalog, true, 'space-track')
+        const environment = {
+          ASSETS: { fetch: vi.fn() }, ORBITAL_CATALOG_ENABLED: 'true',
+          ORBITAL_CATALOG_COORDINATOR: {
+            idFromName: () => 'existing-actor', get: () => coordinator,
+          },
+        }
+        const stuck = elapsed >= ORBITAL_TOTAL_REFRESH_TIMEOUT_MS
+        const response = await coordinator.fetch(request())
+        expect(response.status).toBe(stuck ? 503 : 200)
+        expect(await response.json()).toEqual(stuck ? {
+          kind: 'unavailable',
+          reason: 'Orbital refresh attempt is stuck, committed fence requires investigation',
+        } : { kind: 'not-due', nextAllowedAtMs: Number.MAX_SAFE_INTEGER })
+        if (stuck) {
+          await expect(runScheduledOrbitalCatalogRefresh(environment))
+            .rejects.toThrow('Orbital catalog refresh was unavailable')
+        } else await expect(runScheduledOrbitalCatalogRefresh(environment)).resolves.toBeUndefined()
+        const status = await coordinator.fetch(new Request(
+          `https://orbital.internal${ORBITAL_COORDINATOR_STATUS_PATH}`,
+        ))
+        expect(await status.json()).toMatchObject({
+          phase: stuck ? 'stuck' : 'in-progress',
+          lastStartedAtMs: at, nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+          lastOutcome: previousOutcome,
+        })
+        const catalogResponse = await withOrbitalRefreshStatus(
+          new Request('https://app.example/api/orbits/catalog'),
+          new Response('retained catalog', { headers: { ETag: '"retained"' } }),
+          environment,
+        )
+        expect(catalogResponse.headers.get('X-LiveTrafficStan-Orbital-Refresh-State'))
+          .toBe(stuck ? 'stuck' : 'in-progress')
+        expect(catalogResponse.status).toBe(200)
+        expect(catalogResponse.headers.get('ETag')).toBe('"retained"')
+        expect(await catalogResponse.text()).toBe('retained catalog')
+        expect(storage.state).toEqual(fence)
+        expect(storage.starlinkState).toEqual(starlinkFence)
+        expect(storage.recoveryState).toBeUndefined()
+        expect(storage.values.get(ORBITAL_COORDINATOR_LAST_OUTCOME_KEY)).toEqual(previousOutcome)
+        expect(fetchImpl).toHaveBeenCalledTimes(2)
+        expect(put).toHaveBeenCalledTimes(1)
+      }
+      expect(warning).toHaveBeenCalledWith(
+        'Orbital refresh attempt is stuck; committed fence retained',
+      )
+      if (failure === 'pending publication') {
+        releasePublication()
+        expect(await (await first).json()).toMatchObject({ kind: 'published' })
+        expect(storage.state?.attemptId).toBeNull()
+      }
+    },
+  )
 
   it('records native Starlink-only fulfillment without rewriting the curated publication fact', async () => {
     vi.useFakeTimers()
@@ -1591,9 +1697,10 @@ describe('orbital catalog coordinator', () => {
 
     vi.setSystemTime(nowMs + ORBITAL_REFRESH_INTERVAL_MS)
     const duplicate = await coordinator.fetch(request())
+    expect(duplicate.status).toBe(503)
     expect(await duplicate.json()).toEqual({
-      kind: 'not-due',
-      nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+      kind: 'unavailable',
+      reason: 'Orbital refresh attempt is stuck, committed fence requires investigation',
     })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })
