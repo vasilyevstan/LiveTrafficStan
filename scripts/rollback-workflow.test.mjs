@@ -45,7 +45,7 @@ describe('production rollback workflow', () => {
       '--config "$RUNNER_TEMP/wrangler-rollback.jsonc"',
     )
     expect(workflow).toContain(
-      '--message "GitHub compatible rollback to $TARGET_SHA"',
+      '--message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} compatible rollback to $TARGET_SHA"',
     )
     expect(workflow).toContain(
       'cp scripts/smoke-production.mjs "$RUNNER_TEMP/smoke-production.mjs"',
@@ -57,8 +57,16 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain("steps.smoke.outputs.smoke_result || 'incomplete'")
     expect(workflow).toContain("steps.restore-cron.outcome == 'success'")
     expect(workflow).toContain(
-      '"${{ inputs.deployment_url }}"\n          "${{ inputs.target_sha }}"\n          "${{ inputs.aircraft_delivery }}"',
+      '"$DEPLOYMENT_URL"\n          "${{ inputs.target_sha }}"\n          "${{ inputs.aircraft_delivery }}"',
     )
+    expect(workflow).toContain(
+      'description: Canonical public production URL; must be https://trackstan.xyz',
+    )
+    expect(workflow).toContain(
+      'if [[ "$DEPLOYMENT_URL" != "https://trackstan.xyz" ]]',
+    )
+    expect(workflow).toContain('url: https://trackstan.xyz')
+    expect(workflow).toContain('DEPLOYMENT_URL: https://trackstan.xyz')
     expect(smoke).toContain(
       "await import('../worker/orbitalCatalog.ts')",
     )
@@ -129,12 +137,14 @@ describe('production rollback workflow', () => {
       'resolve-starlink-version-state.mjs',
     )
     expect(workflow).toContain(
-      'cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"',
+      'cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
     )
     expect(workflow).toContain(
-      'cp infra/cloudflare/triggers/orbital-disabled.jsonc "$RUNNER_TEMP/orbital-disabled.jsonc"',
+      'node "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
     )
-    expect(workflow).toContain('npx wrangler triggers deploy --config "$config"')
+    expect(workflow).toContain(
+      'npx wrangler triggers deploy --config "$RUNNER_TEMP/target-cron.jsonc"',
+    )
     expect(workflow).not.toContain(
       '"${{ inputs.aircraft_delivery }}"\n          "${{ inputs.orbital_catalog_enabled }}"',
     )
@@ -174,5 +184,138 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain('"${{ steps.target-orbital.outputs.starlink_enabled }}"\n          "${{ inputs.airport_boards_enabled }}"')
     expect(smoke).toContain("{ name: 'Airport boards', run: verifyAirportBoardBoundary }")
     expect(smoke).toContain("new URL('/api/airports/board?icao=invalid', baseUrl)")
+  })
+
+  it('verifies the active rollback version and recorded Static Asset identity', () => {
+    expect(workflow).toContain('target_index_sha256:')
+    expect(workflow).toContain('target_sw_sha256:')
+    expect(workflow).toContain('target_release_timestamp:')
+    expect(workflow).toContain('Both target Static Asset SHA-256 values must be supplied together.')
+    expect(workflow).toContain('Resolve target Static Asset identity')
+    expect(workflow).toContain(
+      'cp scripts/resolve-target-static-asset-identity.mjs "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"',
+    )
+    expect(workflow).toContain('--require-metadata')
+    expect(workflow).toContain('Validate compatible target build inputs')
+    expect(workflow).toContain('Resolve rollback build timestamp')
+    expect(workflow).toContain(
+      'VITE_RELEASE_TIMESTAMP: ${{ steps.rollback-build.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain('Capture compatible rollback Static Asset hashes')
+    expect(workflow).toContain('Verify compatible rollback build against receipt')
+    expect(workflow).toContain("'compatible-build-unverified'")
+    expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
+    expect(workflow).toContain('EXPECTED_VERSION_ID:')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
+    )
+    expect(workflow).toContain(
+      '--tag rollback-${{ github.run_id }}-${{ github.run_attempt }}',
+    )
+    expect(workflow).toContain(
+      'TARGET_VERSION_ID: ${{ inputs.target_version_id }}',
+    )
+    expect(workflow).toContain(
+      'if: always() && steps.publication.outputs.confirmed == \'true\'',
+    )
+    expect(workflow).toContain(
+      'if: always() && (steps.rollback.outcome != \'skipped\' || steps.compatible-deploy.outcome != \'skipped\')',
+    )
+    expect(workflow).toContain('Confirm rollback publication')
+    expect(workflow).toContain(
+      'steps.publication.outputs.confirmed == \'true\'',
+    )
+    expect(workflow).toContain('steps.publication.outputs.version-id')
+    const publication = workflow.indexOf('name: Confirm rollback publication')
+    const restoreCron = workflow.indexOf('name: Restore target orbital Cron state')
+    const verifyActive = workflow.indexOf('name: Verify active Cloudflare version')
+    expect(publication).toBeGreaterThanOrEqual(0)
+    expect(publication).toBeLessThan(restoreCron)
+    expect(restoreCron).toBeLessThan(verifyActive)
+    expect(workflow).not.toContain(
+      'Capture active version before compatible rollback',
+    )
+    expect(workflow).not.toContain(
+      'steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\'',
+    )
+    expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
+    expect(workflow).toContain('steps.target-object-sharing.outputs.database-id')
+    expect(workflow).toContain(
+      'cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+    )
+    expect(workflow).toContain(
+      'cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"',
+    )
+    expect(workflow).toContain('Verify target version release SHA')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-target-release-sha.mjs"',
+    )
+    expect(workflow).toContain(
+      '--var RELEASE_INDEX_SHA256:${{ steps.compatible-assets.outputs.index-sha256 }}',
+    )
+    expect(workflow).toContain(
+      '--var RELEASE_SW_SHA256:${{ steps.compatible-assets.outputs.sw-sha256 }}',
+    )
+    expect(workflow).toContain(
+      '--var RELEASE_TIMESTAMP:${{ steps.rollback-build.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain('echo "- Release build timestamp: \\`$RELEASE_TIMESTAMP\\`"')
+    const releaseShaCheck = workflow.indexOf('Verify target version release SHA')
+    expect(releaseShaCheck).toBeGreaterThanOrEqual(0)
+    expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(workflow.indexOf('name: Resolve target Static Asset identity')).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
+    )
+    expect(workflow).toContain(
+      'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+    )
+    expect(workflow).toContain(
+      'cp scripts/resolve-wrangler-version-tag.mjs "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
+    )
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+    )
+    const targetCheckout = workflow.indexOf('git checkout --detach "$TARGET_SHA"')
+    expect(targetCheckout).toBeGreaterThanOrEqual(0)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(
+      workflow.indexOf(
+        'cp scripts/resolve-wrangler-version-tag.mjs "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"',
+      ),
+    ).toBeLessThan(targetCheckout)
+    expect(workflow).toContain(
+      'VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}',
+    )
+    expect(workflow).toContain(
+      'Historical target has no recorded Static Asset hashes; byte identity is unverified.',
+    )
+    expect(workflow).toContain("'compatible-build-unverified'")
+    expect(workflow).toContain(
+      'static_asset_compatible_build_match',
+    )
+    expect(workflow).toContain(
+      '--object-shares-database-id "${{ steps.target-object-sharing.outputs.database-id }}"',
+    )
+    expect(workflow).toContain('steps.target-orbital.outputs.source')
   })
 })

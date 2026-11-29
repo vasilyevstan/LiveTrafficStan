@@ -87,6 +87,15 @@ This adds no runtime request and does not replace the full
 `X-LiveTrafficStan-Release` response header used by production smoke and
 rollback guards.
 
+Production deployments and compatible rollback deployments tag each uploaded
+Worker version with the unique GitHub run ID and attempt. Compatible rollback
+resolves that exact tag; direct rollback uses its requested recorded version
+ID. Both paths verify the selected version is active at 100% and its release
+SHA matches before restoring target Cron state. Deployment smoke and its
+receipt use the canonical `https://trackstan.xyz` origin rather than Wrangler's
+potentially different workers.dev output URL; version verification and smoke
+results remain separate receipt fields.
+
 For production-facing UI fixes, verify the deployed header and the live
 browser's release label/script asset, then repeat the requested rendered
 acceptance on `https://trackstan.xyz/`. A localhost preview or a merged feature
@@ -1527,6 +1536,10 @@ Both deployment and rollback records distinguish a completed operation from
 smoke success. The check report includes the expected SHA, target origin,
 individual results and one overall `passed`, `metar-unavailable`,
 `check-failure` or `incomplete` outcome. Only all-passing checks produce success.
+Rollback smoke and its receipt are pinned to `https://trackstan.xyz`; the
+dispatch URL is rejected unless it names that canonical origin, so a healthy
+workers.dev endpoint cannot mask a broken public site. Static asset probes
+disable redirects and fail before hashing a redirected response.
 Provider-only guidance requires a qualified METAR `504` and every other check
 passing; it reports an unverified METAR success contract and no demonstrated
 release regression, not proof that rollback could never help. Missing reports,
@@ -4008,20 +4021,40 @@ bootstrap.
 For an initial deployment:
 
 - record the exact source SHA and first known-good version ID;
+- retain the deployment summary's active Cloudflare version ID, release build
+  timestamp, and verified `index.html`/`sw.js` SHA-256 values;
 - record the previous version as `none - bootstrap`;
 - a same-platform prior-version rollback cannot yet be demonstrated.
 
 After a subsequent version exists:
 
-1. record the prior known-good version before promotion;
+1. record the prior known-good version and its deployment summary before
+   promotion;
 2. dispatch `.github/workflows/rollback-production.yml` from `main` with the
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
    public origin, artifact kind, aircraft-delivery mode, whether that target
    build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target version's two
-   existing browser feature flags;
+   existing browser feature flags. The workflow derives release hashes and
+   timestamp from new-version metadata; provide receipt values only when
+   checking older versions without that metadata;
 3. rerun the same automated smoke and browser checks;
 4. keep production operations serialized;
 5. record the restored version and evidence.
+
+New deployment summaries include the active Cloudflare version ID, exact
+release SHA, build timestamp, and the deployed `index.html` and `sw.js` hashes.
+Those hashes are marked verified only after the production smoke compares the
+published bytes with the validated build. The same receipt hashes and timestamp
+are attached to the exact Worker version as `RELEASE_INDEX_SHA256`,
+`RELEASE_SW_SHA256`, and `RELEASE_TIMESTAMP`; rollback verifies the metadata
+and uses it even if optional dispatch fields are blank. A historical target
+without version metadata or recorded hashes remains supported: leave both hash
+inputs blank, verify the active Cloudflare version ID and release SHA, and
+explicitly record that byte identity is unverified. If a historical
+disabled-orbital target requires a compatible redeploy, smoke verifies the
+published shell against the fresh target build while keeping historical byte
+identity unverified. The compatible rollback receipt records its effective
+build timestamp and asset hashes on the new Worker version for future recovery.
 
 The rollback workflow shares the `production-deployment` concurrency group and
 protected `production` environment with the deployment workflow. It rejects a
@@ -4029,8 +4062,9 @@ stale current-main SHA, a target source commit that is not an ancestor of the
 current `main`, malformed version IDs or URLs, and missing Cloudflare
 credentials. It checks out and builds the exact target source, restores the
 current smoke policy so current provider-throttling semantics are applied
-consistently, reads the target Cloudflare version metadata, and derives its
-orbital flag from the version's exact plain-text binding. An enabled target
+consistently, reads the target Cloudflare version metadata, verifies its exact
+`RELEASE_SHA`, and derives its orbital flag from the version's exact plain-text
+binding. An enabled target
 must also contain exactly one orbital KV and one Durable Object binding. The
 restored smoke policy feature-detects only exports present in the checked-out
 target: schema-1-only and schema-2-only versions receive one default
@@ -4043,18 +4077,34 @@ old version directly because that would orphan the SQLite Durable Object
 class. The workflow instead rebuilds the exact target source and assets behind
 an unreachable compatibility export: the coordinator class remains declared
 without a binding or Cron, preserving its namespace while target runtime
-behavior stays disabled. Both paths require the same production smoke with the
-target release SHA. The workflow never trusts a separately remembered orbital
-checkbox. Restoring the latest known-good version uses the same workflow as a
-second serialized operation; production must never be left on the older
-version merely to preserve rollback evidence.
+behavior stays disabled. The compatible build takes the object-sharing flag
+and D1 binding from the selected Cloudflare version and uses the recorded
+release timestamp. When receipt hashes are available, the built `index.html`
+and `sw.js` must match them before publication. After either path, the workflow
+resolves the latest 100% Cloudflare deployment; the direct version rollback
+must match the requested version ID. If Wrangler fails after publication, the
+workflow confirms the active version's target `RELEASE_SHA` before restoring
+Cron, and still runs smoke after every attempted mutation. Both paths require
+the same production smoke with the target release SHA. The workflow never
+trusts a separately remembered orbital checkbox. Restoring the latest known-good
+version uses the same workflow as a second serialized operation; production
+must never be left on the older version merely to preserve rollback evidence.
 
 Cron triggers are deployment-level state rather than safely assumed to follow
-a version rollback. After `wrangler rollback`, the workflow explicitly applies
-one of two checked trigger configs:
+a version rollback. The workflow derives the target source from the selected
+Cloudflare version and explicitly applies a checked trigger config:
+compatible rollback uploads omit `triggers`, so no schedule is changed before
+the exact target version and release SHA are confirmed. It restores the
+target-derived Cron only after confirmation and verifies the active version
+again afterward.
 
-- orbital target enabled: restore `17 */2 * * *`;
-- orbital target disabled or pre-orbital: remove all Cron triggers.
+- orbital target enabled with Space-Track: restore `17,47 * * * *`;
+- orbital target enabled with CelesTrak or no historical source binding:
+  restore `17 */2 * * *`;
+- orbital target disabled or pre-orbital with the object-sharing D1 binding:
+  restore `47 * * * *` for bounded object-sharing cleanup;
+- orbital target disabled or pre-orbital without that binding: remove all Cron
+  triggers.
 
 This prevents a pre-orbital Worker from retaining a scheduled invocation that
 it cannot handle and prevents an enabled target from being restored with its

@@ -178,4 +178,72 @@ describe('production deployment workflow', () => {
     expect(workflow).not.toContain('wrangler secret put')
     expect(workflow).toContain('"${{ inputs.starlink_catalog_enabled }}"\n          "${{ inputs.airport_boards_enabled }}"')
   })
+
+  it('records the active Cloudflare version and verified Static Asset identity', () => {
+    expect(workflow).toContain('Capture release build timestamp')
+    expect(workflow).toContain('Capture release Static Asset hashes')
+    expect(workflow).toContain('id: release-assets')
+    expect(workflow).toContain(
+      'VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}',
+    )
+    expect(workflow).toContain(
+      'npx wrangler deployments list --name livetrafficstan --json',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-active-worker-version.mjs',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-wrangler-version-tag.mjs',
+    )
+    expect(workflow).toContain(
+      '--tag copilot-${{ github.run_id }}-${{ github.run_attempt }}',
+    )
+    expect(workflow).toContain(
+      'WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy-output.jsonl',
+    )
+    expect(workflow).toContain('Capture deployed Cloudflare version')
+    expect(workflow).toContain(
+      'node scripts/resolve-deploy-output-version-id.mjs',
+    )
+    expect(workflow).toContain(
+      'EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}',
+    )
+    expect(workflow).toContain(
+      'DEPLOYMENT_TAG: copilot-${{ github.run_id }}-${{ github.run_attempt }}',
+    )
+    expect(workflow).toContain(
+      'if: always() && steps.deploy.outcome != \'skipped\'',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-target-release-sha.mjs',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-target-static-asset-identity.mjs',
+    )
+    expect(workflow).toContain('--require-metadata')
+    expect(workflow).toContain('--var "RELEASE_INDEX_SHA256:$INDEX_SHA256"')
+    expect(workflow).toContain('--var "RELEASE_SW_SHA256:$SERVICE_WORKER_SHA256"')
+    expect(workflow).toContain('--var "RELEASE_TIMESTAMP:$RELEASE_TIMESTAMP"')
+    expect(workflow).toContain(
+      '--var RELEASE_INDEX_SHA256:${{ steps.release-assets.outputs.index-sha256 }}',
+    )
+    expect(workflow).toContain('"https://trackstan.xyz"')
+    expect(workflow).toContain('DEPLOYMENT_URL: https://trackstan.xyz')
+    expect(workflow).not.toContain('steps.deploy.outputs.deployment-url ||')
+    expect(workflow).toContain(
+      'Publication and smoke passed, but a separate deployment step failed.',
+    )
+    expect(workflow).toContain(
+      'ACTIVE_RELEASE_VERIFIED: ${{ steps.active-version.outcome == \'success\' && \'true\' || \'false\' }}',
+    )
+    expect(workflow).toContain(
+      'ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || \'unverified\' }}',
+    )
+    expect(workflow).toContain(
+      'INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || \'unavailable\' }}',
+    )
+    expect(workflow).toContain(
+      'SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || \'unavailable\' }}',
+    )
+  })
 })

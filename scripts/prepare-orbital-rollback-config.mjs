@@ -25,11 +25,29 @@ const outputPath = resolve(required('output'))
 const wrapperPath = resolve(required('wrapper'))
 const marineEnabled = args.get('marine-enabled') ?? 'false'
 const airportBoardsEnabled = args.get('airport-boards-enabled') ?? 'false'
+const objectSharingEnabled = args.get('object-sharing-enabled') ?? 'false'
+const databaseIdArgument = args.get('object-shares-database-id') ?? 'none'
+const objectSharesDatabaseId =
+  databaseIdArgument === 'none' ? '' : databaseIdArgument
 if (airportBoardsEnabled !== 'true' && airportBoardsEnabled !== 'false') {
   throw new Error('--airport-boards-enabled must be true or false')
 }
 if (marineEnabled !== 'true' && marineEnabled !== 'false') {
   throw new Error('--marine-enabled must be true or false')
+}
+if (objectSharingEnabled !== 'true' && objectSharingEnabled !== 'false') {
+  throw new Error('--object-sharing-enabled must be true or false')
+}
+if (
+  objectSharesDatabaseId &&
+  !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(
+    objectSharesDatabaseId,
+  )
+) {
+  throw new Error('--object-shares-database-id must be a lowercase UUID')
+}
+if (objectSharingEnabled === 'true' && !objectSharesDatabaseId) {
+  throw new Error('Enabled object sharing requires its target D1 database ID')
 }
 const config = JSON.parse(await readFile(inputPath, 'utf8'))
 const inputDirectory = dirname(inputPath)
@@ -79,8 +97,24 @@ if (config.assets?.directory) {
     config.assets.directory,
   )
 }
-config.triggers = { crons: [] }
+delete config.triggers
 delete config.kv_namespaces
+config.vars = {
+  ...config.vars,
+  OBJECT_SHARING_ENABLED: objectSharingEnabled,
+}
+const databases = (config.d1_databases ?? []).filter(
+  (database) => database.binding !== 'OBJECT_SHARES',
+)
+if (objectSharesDatabaseId) {
+  databases.push({
+    binding: 'OBJECT_SHARES',
+    database_name: 'livetrafficstan-object-shares',
+    database_id: objectSharesDatabaseId,
+  })
+}
+if (databases.length) config.d1_databases = databases
+else delete config.d1_databases
 const bindings = (config.durable_objects?.bindings ?? []).filter((binding) =>
   binding.name !== 'ORBITAL_CATALOG_COORDINATOR' &&
   binding.name !== 'MARINE_TRAFFIC_RELAY' &&
