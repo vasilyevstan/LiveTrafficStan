@@ -5,6 +5,7 @@ import { AIRCRAFT_USER_AGENT } from './aircraftProxy.js'
 import { ELRON_FEED_URL, ELRON_PROXY_PATH } from './elronProxy.js'
 import {
   ORBITAL_BOOTSTRAP_PATH,
+  ORBITAL_CATALOG_PATH,
   ORBITAL_CATALOG_V2_ACCEPT,
 } from './orbitalCatalog.js'
 import {
@@ -14,6 +15,10 @@ import {
   createStarlinkCatalogSnapshot,
   serializeStarlinkCatalogSnapshot,
 } from './starlinkCatalog.js'
+import {
+  SPACE_TRACK_CURATED_MEDIA_TYPE,
+  SPACE_TRACK_STARLINK_MEDIA_TYPE,
+} from '../src/providers/orbital/spaceTrackCatalogContract.ts'
 
 const releaseSha = '0123456789abcdef0123456789abcdef01234567'
 
@@ -285,6 +290,77 @@ describe('Cloudflare worker routing', () => {
     expect(response.headers.get('x-livetrafficstan-orbital-schema')).toBe(
       '2',
     )
+  })
+
+  it.each([
+    [ORBITAL_CATALOG_PATH, 'celestrak', ORBITAL_CATALOG_V2_ACCEPT],
+    [STARLINK_CATALOG_PATH, 'celestrak', STARLINK_CATALOG_MEDIA_TYPE],
+    [ORBITAL_CATALOG_PATH, 'space-track', SPACE_TRACK_CURATED_MEDIA_TYPE],
+    [STARLINK_CATALOG_PATH, 'space-track', SPACE_TRACK_STARLINK_MEDIA_TYPE],
+  ])('skips optional status calls for routing/query rejections on %s (%s)', async (path, source, accept) => {
+    const inspect = vi.fn()
+    const get = vi.fn(() => ({ fetch: inspect }))
+    const identity = vi.fn(() => 'existing-actor')
+    const assets = vi.fn()
+    const catalogGet = vi.fn()
+    const env: WorkerEnv = {
+      ASSETS: { fetch: assets }, ORBITAL_CATALOG: { get: catalogGet, put: vi.fn() },
+      ORBITAL_CATALOG_ENABLED: 'true', STARLINK_CATALOG_ENABLED: 'true',
+      ORBITAL_CATALOG_SOURCE: source, RELEASE_SHA: releaseSha,
+      ORBITAL_CATALOG_COORDINATOR: { idFromName: identity, get },
+    }
+    for (const [suffix, method, enabled, expectedStatus] of [
+      ['?unsupported=true', 'GET', 'true', 400],
+      ['?', 'GET', 'true', 400],
+      ['', 'POST', 'true', 405],
+      ['', 'GET', 'false', 404],
+    ] as const) {
+      const response = await worker.fetch(
+        new Request(`https://app.example${path}${suffix}`, { method, headers: { Accept: accept } }),
+        { ...env, ORBITAL_CATALOG_ENABLED: enabled },
+      )
+      expect(response.status).toBe(expectedStatus)
+      expect(response.headers.get('Cache-Control')).toBe('no-store')
+      expect(response.headers.get('X-LiveTrafficStan-Release')).toBe(releaseSha)
+      expect(response.headers.has('X-LiveTrafficStan-Orbital-Refresh-State')).toBe(false)
+    }
+    expect(identity).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalled()
+    expect(inspect).not.toHaveBeenCalled()
+    expect(assets).not.toHaveBeenCalled()
+    expect(catalogGet).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    [ORBITAL_CATALOG_PATH, SPACE_TRACK_CURATED_MEDIA_TYPE],
+    [STARLINK_CATALOG_PATH, SPACE_TRACK_STARLINK_MEDIA_TYPE],
+  ])('retains diagnostics on an explicit operational-unavailable %s response', async (path, accept) => {
+    const inspect = vi.fn(async () => Response.json({
+      kind: 'status', phase: 'blocked', lastStartedAtMs: 1,
+      nextAllowedAtMs: Number.MAX_SAFE_INTEGER, blockedStatus: 403,
+      starlinkLastStartedAtMs: null, starlinkNextAllowedAtMs: null,
+    }))
+    const assets = vi.fn()
+    const response = await worker.fetch(
+      new Request(`https://app.example${path}`, { headers: { Accept: accept } }),
+      {
+        ASSETS: { fetch: assets }, ORBITAL_CATALOG_SOURCE: 'space-track',
+        ORBITAL_CATALOG_ENABLED: 'true', STARLINK_CATALOG_ENABLED: 'true',
+        RELEASE_SHA: releaseSha,
+        ORBITAL_CATALOG_COORDINATOR: {
+          idFromName: () => 'existing-actor', get: () => ({ fetch: inspect }),
+        },
+      },
+    )
+    expect(response.status).toBe(503)
+    expect(await response.text()).toBe('Orbital catalog is unavailable')
+    expect(response.headers.get('Cache-Control')).toBe('no-store')
+    expect(response.headers.get('X-Content-Type-Options')).toBe('nosniff')
+    expect(response.headers.get('X-LiveTrafficStan-Release')).toBe(releaseSha)
+    expect(response.headers.get('X-LiveTrafficStan-Orbital-Refresh-State')).toBe('blocked')
+    expect(response.headers.get('X-LiveTrafficStan-Orbital-Refresh-Blocked-Status')).toBe('403')
+    expect(inspect).toHaveBeenCalledTimes(1)
+    expect(assets).not.toHaveBeenCalled()
   })
 
   it('routes the Starlink catalog with the release header and fixed media type', async () => {
