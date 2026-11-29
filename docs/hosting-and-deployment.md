@@ -4063,16 +4063,21 @@ and D1 binding from the selected Cloudflare version and uses the recorded
 release timestamp. When receipt hashes are available, the built `index.html`
 and `sw.js` must match them before publication. After either path, the workflow
 resolves the latest 100% Cloudflare deployment; the direct version rollback
-must match the requested version ID. Both paths then require the same
-production smoke with the target release SHA. The workflow never trusts a
-separately remembered orbital checkbox. Restoring the latest known-good
+must match the requested version ID. If Wrangler fails after publication, the
+workflow confirms the active version's target `RELEASE_SHA` before restoring
+Cron, and still runs smoke after every attempted mutation. Both paths require
+the same production smoke with the target release SHA. The workflow never
+trusts a separately remembered orbital checkbox. Restoring the latest known-good
 version uses the same workflow as a second serialized operation; production
 must never be left on the older version merely to preserve rollback evidence.
 
 Cron triggers are deployment-level state rather than safely assumed to follow
-a version rollback. The workflow explicitly applies a checked trigger config:
+a version rollback. The workflow derives the target source from the selected
+Cloudflare version and explicitly applies a checked trigger config:
 
-- orbital target enabled: restore `17 */2 * * *`;
+- orbital target enabled with Space-Track: restore `17,47 * * * *`;
+- orbital target enabled with CelesTrak or no historical source binding:
+  restore `17 */2 * * *`;
 - orbital target disabled or pre-orbital with the object-sharing D1 binding:
   restore `47 * * * *` for bounded object-sharing cleanup;
 - orbital target disabled or pre-orbital without that binding: remove all Cron

@@ -129,15 +129,14 @@ describe('production rollback workflow', () => {
       'resolve-starlink-version-state.mjs',
     )
     expect(workflow).toContain(
-      'cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"',
+      'cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
     )
     expect(workflow).toContain(
-      'cp infra/cloudflare/triggers/orbital-disabled.jsonc "$RUNNER_TEMP/orbital-disabled.jsonc"',
+      'node "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
     )
     expect(workflow).toContain(
-      'cp infra/cloudflare/triggers/orbital-sharing-cleanup.jsonc "$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"',
+      'npx wrangler triggers deploy --config "$RUNNER_TEMP/target-cron.jsonc"',
     )
-    expect(workflow).toContain('npx wrangler triggers deploy --config "$config"')
     expect(workflow).not.toContain(
       '"${{ inputs.aircraft_delivery }}"\n          "${{ inputs.orbital_catalog_enabled }}"',
     )
@@ -194,14 +193,23 @@ describe('production rollback workflow', () => {
       'node "$RUNNER_TEMP/resolve-deploy-output-version-id.mjs"',
     )
     expect(workflow).toContain(
-      'EXPECTED_VERSION_ID: ${{ steps.rollback.outcome == \'success\' && inputs.target_version_id || steps.compatible-version.outputs.version-id }}',
+      'EXPECTED_VERSION_ID: ${{ steps.target-orbital.outputs.enabled == \'true\' && inputs.target_version_id || steps.compatible-version.outputs.version-id }}',
     )
     expect(workflow).toContain(
-      'if: always() && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\')',
+      'if: always() && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\' || steps.publication.outputs.confirmed == \'true\')',
     )
     expect(workflow).toContain(
-      'if: always() && steps.restore-cron.outcome == \'success\' && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\')',
+      'if: always() && (steps.rollback.outcome != \'skipped\' || steps.compatible-deploy.outcome != \'skipped\')',
     )
+    expect(workflow).toContain('Capture active version before compatible rollback')
+    expect(workflow).toContain('Confirm rollback publication')
+    expect(workflow).toContain(
+      'steps.publication.outputs.confirmed == \'true\'',
+    )
+    expect(workflow).toContain(
+      '"$COMPATIBLE_DEPLOY_OUTCOME" != "success"',
+    )
+    expect(workflow).toContain('steps.publication.outputs.version-id')
     expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
     expect(workflow).toContain('steps.target-object-sharing.outputs.database-id')
     expect(workflow).toContain(
@@ -254,10 +262,8 @@ describe('production rollback workflow', () => {
       'static_asset_compatible_build_match',
     )
     expect(workflow).toContain(
-      'OBJECT_SHARES_DATABASE_ID: ${{ steps.target-object-sharing.outputs.database-id }}',
+      '--object-shares-database-id "${{ steps.target-object-sharing.outputs.database-id }}"',
     )
-    expect(workflow).toContain(
-      'config="$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"',
-    )
+    expect(workflow).toContain('steps.target-orbital.outputs.source')
   })
 })

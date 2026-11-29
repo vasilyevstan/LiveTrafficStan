@@ -201,7 +201,16 @@ describe('production deployment workflow', () => {
       'EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}',
     )
     expect(workflow).toContain(
-      'if: always() && steps.deploy.outcome == \'success\'',
+      'if: always() && steps.deploy.outcome != \'skipped\'',
+    )
+    expect(workflow).toContain(
+      'node scripts/resolve-target-release-sha.mjs',
+    )
+    expect(workflow).toContain(
+      'steps.deploy.outputs.deployment-url || \'https://trackstan.xyz\'',
+    )
+    expect(workflow).toContain(
+      'ACTIVE_RELEASE_VERIFIED: ${{ steps.active-version.outcome == \'success\' && \'true\' || \'false\' }}',
     )
     expect(workflow).toContain(
       'ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || \'unverified\' }}',
