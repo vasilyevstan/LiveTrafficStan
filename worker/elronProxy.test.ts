@@ -54,8 +54,8 @@ describe('Elron train map decoder', () => {
   })
 
   it('applies summer time and assigns after-midnight journeys to their service day', () => {
-    expect(new Date(tallinnWallClockToUtc(Date.UTC(2026, 6, 1, 12))).toISOString())
-      .toBe('2026-07-01T09:00:00.000Z')
+    expect(tallinnWallClockToUtc(Date.UTC(2026, 6, 1, 12)))
+      .toBe(Date.UTC(2026, 6, 1, 9))
     const [overnight] = decodeElronMapFeed(encode([train({
       reisi_algus_aeg: '23:40', reisi_lopp_aeg: '01:10',
       asukoha_uuendus: '2026-11-15 00:20:00',
@@ -66,6 +66,79 @@ describe('Elron train map decoder', () => {
       scheduledArrivalAt: '2026-11-14T23:10:00.000Z',
       observedAt: '2026-11-14T22:20:00.000Z',
     })
+  })
+
+  it.each([
+    '2026-00-14 10:00:00',
+    '2026-13-14 10:00:00',
+    '2026-01-00 10:00:00',
+    '2026-01-32 10:00:00',
+    '2026-02-29 10:00:00',
+    '2026-04-31 10:00:00',
+    '2026-11-14 24:00:00',
+    '2026-11-14 10:60:00',
+    '2026-11-14 10:00:60',
+    '0099-11-14 10:00:00',
+    '2026-03-29 03:30:00',
+    '2026-10-25 03:30:00',
+  ])('drops observations that cannot round-trip uniquely: %s', (asukoha_uuendus) => {
+    expect(decodeElronMapFeed(encode([train({ asukoha_uuendus })]))).toEqual([])
+  })
+
+  it.each([
+    ['2026-03-29 02:59:59', '2026-03-29T00:59:59.000Z'],
+    ['2026-03-29 04:00:00', '2026-03-29T01:00:00.000Z'],
+    ['2026-10-25 02:59:59', '2026-10-24T23:59:59.000Z'],
+    ['2026-10-25 04:00:00', '2026-10-25T02:00:00.000Z'],
+    ['2028-02-29 12:00:00', '2028-02-29T10:00:00.000Z'],
+    ['2026-07-01 12:00:00', '2026-07-01T09:00:00.000Z'],
+  ])('preserves valid observation calendars and DST controls: %s', (asukoha_uuendus, observedAt) => {
+    expect(decodeElronMapFeed(encode([train({ asukoha_uuendus })])))
+      .toMatchObject([{ observedAt }])
+  })
+
+  it.each([
+    ['2026-03-29', '2026-03-29T01:30:00.000Z', '2026-03-29T00:30:00.000Z'],
+    ['2026-10-25', '2026-10-25T02:30:00.000Z', '2026-10-24T23:30:00.000Z'],
+  ])('omits unusable optional schedules without dropping the train: %s', (day, observedAt, departureAt) => {
+    const [departure] = decodeElronMapFeed(encode([train({
+      asukoha_uuendus: `${day} 04:30:00`,
+      reisi_algus_aeg: '03:30', reisi_lopp_aeg: '04:30',
+    })]))
+    expect(departure).toMatchObject({ observedAt, scheduledArrivalAt: observedAt })
+    expect(departure).not.toHaveProperty('scheduledDepartureAt')
+    const [arrival] = decodeElronMapFeed(encode([train({
+      asukoha_uuendus: `${day} 04:30:00`,
+      reisi_algus_aeg: '02:30', reisi_lopp_aeg: '03:30',
+    })]))
+    expect(arrival).toMatchObject({
+      observedAt, scheduledDepartureAt: departureAt,
+    })
+    expect(arrival).not.toHaveProperty('scheduledArrivalAt')
+    const [both] = decodeElronMapFeed(encode([train({
+      asukoha_uuendus: `${day} 04:30:00`,
+      reisi_algus_aeg: '03:15', reisi_lopp_aeg: '03:45',
+    })]))
+    expect(both).toMatchObject({ observedAt })
+    expect(both).not.toHaveProperty('scheduledDepartureAt')
+    expect(both).not.toHaveProperty('scheduledArrivalAt')
+  })
+
+  it.each([
+    ['2026-03-29', '2026-03-28', '2026-03-28T21:40:00.000Z', '2026-03-29T01:30:00.000Z'],
+    ['2026-10-25', '2026-10-24', '2026-10-24T20:40:00.000Z', '2026-10-25T02:30:00.000Z'],
+  ])('keeps overnight service-day logic across DST: %s', (day, serviceDay, departureAt, observedAt) => {
+    for (const end of ['03:30', '04:30']) {
+      const [overnight] = decodeElronMapFeed(encode([train({
+        asukoha_uuendus: `${day} 04:30:00`,
+        reisi_algus_aeg: '23:40', reisi_lopp_aeg: end,
+      })]))
+      expect(overnight).toMatchObject({
+        id: `${serviceDay}:106`, scheduledDepartureAt: departureAt, observedAt,
+      })
+      if (end === '03:30') expect(overnight).not.toHaveProperty('scheduledArrivalAt')
+      else expect(overnight).toHaveProperty('scheduledArrivalAt', observedAt)
+    }
   })
 
   it('omits invalid optional fields and drops unidentifiable or implausible trains', () => {
