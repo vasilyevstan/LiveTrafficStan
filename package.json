@@ -26,6 +26,7 @@
     "lint": "oxlint .",
     "preview:worker": "npm run build && wrangler dev",
     "smoke:style-reload": "node scripts/smoke-style-reload.mjs",
+    "smoke:location-race": "node scripts/smoke-location-race.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "update:aircraft-metadata": "node scripts/update-aircraft-metadata.mjs",
