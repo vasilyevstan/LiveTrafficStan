@@ -63,11 +63,8 @@ if (plan.action === 'create') {
     method: 'POST',
     body: { title: plan.title, body: plan.body, assignees: [assignee] },
   })
-} else if (plan.action === 'update') {
-  result = await request(`/repos/${repository}/issues/${issue.number}`, {
-    method: 'PATCH',
-    body: { body: plan.body },
-  })
+} else if (plan.action !== 'none') {
+  throw new Error(`Unexpected curation review action: ${plan.action}`)
 }
 
 const summary = plan.action === 'none'
