@@ -2571,6 +2571,11 @@ identity fences delayed diagnostic callbacks. Not-due events and read-only
 inspection do not acquire, overwrite results, reset source gates or expose
 provider bodies, URLs, credentials or attempt identities. Optional diagnostic
 I/O failure is explicitly warned without changing publication or admission.
+Fake-clock native refresh regressions hold a KV publication or reject completion
+persistence, then verify the exact 90-second stuck boundary, failing later Cron
+executions, read-only status/header diagnostics, and unchanged committed parent
+and Starlink fences through actor recreation and seven days. Only the original
+settled publication can complete its own pending attempt.
 
 Producer isolation regressions reproduce the October 16 ordinary receipt:
 `visual-gp` aborts at the existing ten-second deadline, then an overdue
