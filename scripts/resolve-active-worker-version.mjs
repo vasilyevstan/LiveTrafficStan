@@ -19,18 +19,24 @@ if (!Array.isArray(deployments) || deployments.length === 0) {
   throw new Error('Cloudflare Worker deployments are unavailable')
 }
 
-const latestTime = Date.parse(deployments[0]?.created_on)
-if (!Number.isFinite(latestTime)) {
-  throw new Error('The latest Cloudflare deployment timestamp is invalid')
+const timestampedDeployments = deployments.map((deployment) => ({
+  deployment,
+  timestamp: Date.parse(deployment?.created_on),
+}))
+if (timestampedDeployments.some(({ timestamp }) => !Number.isFinite(timestamp))) {
+  throw new Error('A Cloudflare deployment timestamp is invalid')
 }
-for (const deployment of deployments.slice(1)) {
-  const createdTime = Date.parse(deployment?.created_on)
-  if (!Number.isFinite(createdTime) || createdTime > latestTime) {
-    throw new Error('Cloudflare deployments are not ordered newest first')
-  }
+const latestTime = Math.max(
+  ...timestampedDeployments.map(({ timestamp }) => timestamp),
+)
+const latestDeployments = timestampedDeployments.filter(
+  ({ timestamp }) => timestamp === latestTime,
+)
+if (latestDeployments.length !== 1) {
+  throw new Error('The latest Cloudflare deployment is ambiguous')
 }
 
-const versions = deployments[0]?.versions
+const versions = latestDeployments[0].deployment?.versions
 if (!Array.isArray(versions) || versions.length === 0) {
   throw new Error('The latest Cloudflare deployment has no versions')
 }

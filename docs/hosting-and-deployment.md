@@ -4033,7 +4033,9 @@ Those hashes are marked verified only after the production smoke compares the
 published bytes with the validated build. For a historical target without
 recorded hashes, leave both hash inputs blank; rollback still verifies the
 active Cloudflare version ID and release SHA, but explicitly records that byte
-identity is unverified.
+identity is unverified. If a historical disabled-orbital target requires a
+compatible redeploy, smoke additionally verifies the published shell against
+the fresh target build while keeping historical byte identity unverified.
 
 The rollback workflow shares the `production-deployment` concurrency group and
 protected `production` environment with the deployment workflow. It rejects a
@@ -4041,8 +4043,9 @@ stale current-main SHA, a target source commit that is not an ancestor of the
 current `main`, malformed version IDs or URLs, and missing Cloudflare
 credentials. It checks out and builds the exact target source, restores the
 current smoke policy so current provider-throttling semantics are applied
-consistently, reads the target Cloudflare version metadata, and derives its
-orbital flag from the version's exact plain-text binding. An enabled target
+consistently, reads the target Cloudflare version metadata, verifies its exact
+`RELEASE_SHA`, and derives its orbital flag from the version's exact plain-text
+binding. An enabled target
 must also contain exactly one orbital KV and one Durable Object binding. The
 restored smoke policy feature-detects only exports present in the checked-out
 target: schema-1-only and schema-2-only versions receive one default
@@ -4067,11 +4070,13 @@ version uses the same workflow as a second serialized operation; production
 must never be left on the older version merely to preserve rollback evidence.
 
 Cron triggers are deployment-level state rather than safely assumed to follow
-a version rollback. After `wrangler rollback`, the workflow explicitly applies
-one of two checked trigger configs:
+a version rollback. The workflow explicitly applies a checked trigger config:
 
 - orbital target enabled: restore `17 */2 * * *`;
-- orbital target disabled or pre-orbital: remove all Cron triggers.
+- orbital target disabled or pre-orbital with the object-sharing D1 binding:
+  restore `47 * * * *` for bounded object-sharing cleanup;
+- orbital target disabled or pre-orbital without that binding: remove all Cron
+  triggers.
 
 This prevents a pre-orbital Worker from retaining a scheduled invocation that
 it cannot handle and prevents an enabled target from being restored with its

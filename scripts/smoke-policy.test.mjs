@@ -670,6 +670,29 @@ describe('production smoke policy', () => {
         indexSha256,
         serviceWorkerSha256,
       })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'compatible-build-unverified',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: indexSha256,
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'byte-identity-unverified',
+        compatibleBuildMatch: 'verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(() =>
+        verifyStaticAssetIdentity({
+          mode: 'compatible-build-unverified',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: 'c'.repeat(64),
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toThrow('Compatible rollback Static Assets do not match the fresh target build')
       expect(() =>
         verifyStaticAssetIdentity({
           mode: 'recorded',
@@ -737,6 +760,24 @@ describe('production smoke policy', () => {
         )
         expect(readFileSync(outputPath, 'utf8')).toContain(
           'static_asset_identity=byte-identity-unverified',
+        )
+        const compatibleIdentity = {
+          ...identity,
+          compatibleBuildMatch: 'verified',
+        }
+        await writeProductionSmokeReport({
+          result,
+          targetOrigin: 'https://app.example',
+          expectedReleaseSha: releaseSha,
+          staticAssetIdentity: compatibleIdentity,
+          summaryPath,
+          outputPath,
+        })
+        expect(readFileSync(summaryPath, 'utf8')).toContain(
+          'Compatible rollback build match: **verified**',
+        )
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          'static_asset_compatible_build_match=verified',
         )
       } finally {
         rmSync(directory, { recursive: true })

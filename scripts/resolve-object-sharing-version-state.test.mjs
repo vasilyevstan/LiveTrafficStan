@@ -42,7 +42,7 @@ describe('object-sharing Cloudflare version state', () => {
         {
           name: 'OBJECT_SHARES',
           type: 'd1',
-          database_id: databaseId,
+          id: databaseId,
         },
       ]),
     ).toBe(`enabled=true\ndatabase-id=${databaseId}\n`)
@@ -56,9 +56,27 @@ describe('object-sharing Cloudflare version state', () => {
           type: 'plain_text',
           text: 'false',
         },
-        { name: 'OBJECT_SHARES', type: 'd1', database_id: databaseId },
+        { name: 'OBJECT_SHARES', type: 'd1', id: databaseId },
       ]),
     ).toBe(`enabled=false\ndatabase-id=${databaseId}\n`)
+  })
+
+  it('rejects conflicting D1 identifiers', () => {
+    expect(() =>
+      resolveState([
+        {
+          name: 'OBJECT_SHARING_ENABLED',
+          type: 'plain_text',
+          text: 'false',
+        },
+        {
+          name: 'OBJECT_SHARES',
+          type: 'd1',
+          id: databaseId,
+          database_id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        },
+      ]),
+    ).toThrow()
   })
 
   it('rejects inconsistent or malformed object-sharing state', () => {

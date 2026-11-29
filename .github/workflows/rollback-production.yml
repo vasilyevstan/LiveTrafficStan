@@ -171,10 +171,12 @@ jobs:
           cp scripts/resolve-starlink-version-state.mjs "$RUNNER_TEMP/resolve-starlink-version-state.mjs"
           cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"
           cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
+          cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"
           cp scripts/prepare-orbital-rollback-config.mjs "$RUNNER_TEMP/prepare-orbital-rollback-config.mjs"
           cp scripts/prepare-production-secrets.mjs "$RUNNER_TEMP/prepare-production-secrets.mjs"
           cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"
           cp infra/cloudflare/triggers/orbital-disabled.jsonc "$RUNNER_TEMP/orbital-disabled.jsonc"
+          cp infra/cloudflare/triggers/orbital-sharing-cleanup.jsonc "$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"
           git checkout --detach "$TARGET_SHA"
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
 
@@ -222,6 +224,14 @@ jobs:
           node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
           "$RUNNER_TEMP/target-version.json"
           "$GITHUB_OUTPUT"
+
+      - name: Verify target version release SHA
+        env:
+          TARGET_SHA: ${{ inputs.target_sha }}
+        run: >-
+          node "$RUNNER_TEMP/resolve-target-release-sha.mjs"
+          "$RUNNER_TEMP/target-version.json"
+          "$TARGET_SHA"
 
       - name: Validate compatible target build inputs
         if: steps.target-orbital.outputs.enabled == 'false' && inputs.target_index_sha256 != ''
@@ -395,9 +405,12 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           ORBITAL_ENABLED: ${{ steps.target-orbital.outputs.enabled }}
+          OBJECT_SHARES_DATABASE_ID: ${{ steps.target-object-sharing.outputs.database-id }}
         run: |
           if [[ "$ORBITAL_ENABLED" == "true" ]]; then
             config="$RUNNER_TEMP/orbital-enabled.jsonc"
+          elif [[ "$OBJECT_SHARES_DATABASE_ID" != "none" ]]; then
+            config="$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"
           else
             config="$RUNNER_TEMP/orbital-disabled.jsonc"
           fi
@@ -430,7 +443,7 @@ jobs:
           "${{ steps.target-orbital.outputs.enabled }}"
           "${{ steps.target-orbital.outputs.starlink_enabled }}"
           "${{ inputs.airport_boards_enabled }}"
-          "${{ inputs.target_index_sha256 != '' && 'recorded' || 'unverified' }}"
+          "${{ inputs.target_index_sha256 != '' && 'recorded' || (steps.target-orbital.outputs.enabled == 'false' && 'compatible-build-unverified' || 'unverified') }}"
           "${{ inputs.target_index_sha256 }}"
           "${{ inputs.target_sw_sha256 }}"
 
@@ -444,6 +457,7 @@ jobs:
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           ASSET_IDENTITY: ${{ steps.smoke.outputs.static_asset_identity || 'unverified' }}
+          COMPATIBLE_BUILD_MATCH: ${{ steps.smoke.outputs.static_asset_compatible_build_match || 'not-applicable' }}
           INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || 'unavailable' }}
           SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || 'unavailable' }}
         run: |
@@ -470,6 +484,7 @@ jobs:
             echo "- Rollback: completed"
             echo "- Smoke: $SMOKE_RESULT (step $SMOKE_OUTCOME)"
             echo "- Static Asset byte identity: \`$ASSET_IDENTITY\`"
+            echo "- Compatible rollback build match: \`$COMPATIBLE_BUILD_MATCH\`"
             echo "- index.html SHA-256: \`$INDEX_SHA256\`"
             echo "- sw.js SHA-256: \`$SERVICE_WORKER_SHA256\`"
             if [[ "$ASSET_IDENTITY" == "byte-identity-unverified" ]]; then

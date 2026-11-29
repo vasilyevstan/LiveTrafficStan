@@ -134,6 +134,9 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain(
       'cp infra/cloudflare/triggers/orbital-disabled.jsonc "$RUNNER_TEMP/orbital-disabled.jsonc"',
     )
+    expect(workflow).toContain(
+      'cp infra/cloudflare/triggers/orbital-sharing-cleanup.jsonc "$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"',
+    )
     expect(workflow).toContain('npx wrangler triggers deploy --config "$config"')
     expect(workflow).not.toContain(
       '"${{ inputs.aircraft_delivery }}"\n          "${{ inputs.orbital_catalog_enabled }}"',
@@ -183,7 +186,7 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain('Both target Static Asset SHA-256 values must be supplied together.')
     expect(workflow).toContain('Validate compatible target build inputs')
     expect(workflow).toContain('Verify compatible rollback build against receipt')
-    expect(workflow).toContain("&& 'recorded' || 'unverified'")
+    expect(workflow).toContain("'compatible-build-unverified'")
     expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
     expect(workflow).toContain('EXPECTED_VERSION_ID:')
     expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
@@ -193,6 +196,21 @@ describe('production rollback workflow', () => {
     )
     expect(workflow).toContain(
       'node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"',
+    )
+    expect(workflow).toContain(
+      'cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"',
+    )
+    expect(workflow).toContain('Verify target version release SHA')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-target-release-sha.mjs"',
+    )
+    const releaseShaCheck = workflow.indexOf('Verify target version release SHA')
+    expect(releaseShaCheck).toBeGreaterThanOrEqual(0)
+    expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
     )
     expect(workflow).toContain(
       'cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"',
@@ -217,6 +235,16 @@ describe('production rollback workflow', () => {
     )
     expect(workflow).toContain(
       'Historical target has no recorded Static Asset hashes; byte identity is unverified.',
+    )
+    expect(workflow).toContain("'compatible-build-unverified'")
+    expect(workflow).toContain(
+      'static_asset_compatible_build_match',
+    )
+    expect(workflow).toContain(
+      'OBJECT_SHARES_DATABASE_ID: ${{ steps.target-object-sharing.outputs.database-id }}',
+    )
+    expect(workflow).toContain(
+      'config="$RUNNER_TEMP/orbital-sharing-cleanup.jsonc"',
     )
   })
 })

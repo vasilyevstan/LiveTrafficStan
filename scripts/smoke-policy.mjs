@@ -319,6 +319,11 @@ export const formatProductionSmokeReport = (
       `- sw.js SHA-256: \`${staticAssetIdentity.serviceWorkerSha256}\``,
       `- Byte identity: **${staticAssetIdentity.status}**`,
     )
+    if (staticAssetIdentity.compatibleBuildMatch) {
+      lines.push(
+        `- Compatible rollback build match: **${staticAssetIdentity.compatibleBuildMatch}**`,
+      )
+    }
   }
   return lines.join('\n') + '\n'
 }
@@ -344,6 +349,11 @@ export const writeProductionSmokeReport = async ({
         `static_asset_index_sha256=${staticAssetIdentity.indexSha256}`,
         `static_asset_sw_sha256=${staticAssetIdentity.serviceWorkerSha256}`,
       )
+      if (staticAssetIdentity.compatibleBuildMatch) {
+        outputs.push(
+          `static_asset_compatible_build_match=${staticAssetIdentity.compatibleBuildMatch}`,
+        )
+      }
     }
     await appendFile(outputPath, `${outputs.join('\n')}\n`)
   }
@@ -887,6 +897,29 @@ export const verifyStaticAssetIdentity = ({
     }
     return {
       status: 'byte-identity-unverified',
+      indexSha256,
+      serviceWorkerSha256,
+    }
+  }
+
+  if (mode === 'compatible-build-unverified') {
+    if (
+      !staticAssetSha256Pattern.test(localIndexSha256 ?? '') ||
+      !staticAssetSha256Pattern.test(localServiceWorkerSha256 ?? '')
+    ) {
+      throw new Error('Compatible rollback build hashes are invalid')
+    }
+    if (
+      indexSha256 !== localIndexSha256 ||
+      serviceWorkerSha256 !== localServiceWorkerSha256
+    ) {
+      throw new Error(
+        'Compatible rollback Static Assets do not match the fresh target build',
+      )
+    }
+    return {
+      status: 'byte-identity-unverified',
+      compatibleBuildMatch: 'verified',
       indexSha256,
       serviceWorkerSha256,
     }

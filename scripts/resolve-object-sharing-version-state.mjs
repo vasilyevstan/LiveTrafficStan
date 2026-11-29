@@ -43,13 +43,15 @@ if (flags.length === 1) {
 let databaseId = 'none'
 if (databases.length === 1) {
   const database = databases[0]
+  const resolvedDatabaseId = database.id ?? database.database_id
   if (
     database.type !== 'd1' ||
-    !databaseIdPattern.test(database.database_id ?? '')
+    !databaseIdPattern.test(resolvedDatabaseId ?? '') ||
+    (database.id && database.database_id && database.id !== database.database_id)
   ) {
     throw new Error('Cloudflare version has an invalid object-sharing database')
   }
-  databaseId = database.database_id
+  databaseId = resolvedDatabaseId
 }
 if (enabled === 'true' && databaseId === 'none') {
   throw new Error('Enabled object sharing lacks its D1 database binding')

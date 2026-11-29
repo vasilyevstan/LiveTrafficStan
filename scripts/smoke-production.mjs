@@ -84,7 +84,14 @@ if (
 if (airportBoardsEnabled !== 'true' && airportBoardsEnabled !== 'false') {
   throw new Error('The airport boards flag must be "true" or "false"')
 }
-if (!['build', 'recorded', 'unverified'].includes(staticAssetIdentityMode)) {
+if (
+  ![
+    'build',
+    'recorded',
+    'unverified',
+    'compatible-build-unverified',
+  ].includes(staticAssetIdentityMode)
+) {
   throw new Error('The Static Asset identity mode is invalid')
 }
 const hasExpectedAssetHashes =

@@ -36,7 +36,16 @@ const deployment = (versionId, createdOn, percentage = 100) => ({
 })
 
 describe('active Cloudflare Worker version', () => {
-  it('resolves the newest fully active version and checks the requested target', () => {
+  it('resolves the newest fully active version in either deployment-list order', () => {
+    expect(
+      runResolver(
+        [
+          deployment(releaseVersionId, '2026-11-28T00:00:00.000Z'),
+          deployment(nextVersionId, '2026-11-29T00:00:00.000Z'),
+        ],
+        nextVersionId,
+      ),
+    ).toBe(nextVersionId)
     expect(
       runResolver(
         [
@@ -64,14 +73,12 @@ describe('active Cloudflare Worker version', () => {
     ).toThrow()
   })
 
-  it('rejects a stale deployment ordering or a different restored target', () => {
+  it('rejects an ambiguous latest timestamp or a different restored target', () => {
     expect(() =>
-      runResolver(
-        [
-          deployment(releaseVersionId, '2026-11-28T00:00:00.000Z'),
-          deployment(nextVersionId, '2026-11-29T00:00:00.000Z'),
-        ],
-      ),
+      runResolver([
+        deployment(nextVersionId, '2026-11-29T00:00:00.000Z'),
+        deployment(releaseVersionId, '2026-11-29T00:00:00.000Z'),
+      ]),
     ).toThrow()
     expect(() =>
       runResolver(
