@@ -73,28 +73,35 @@ export const locationBootstrap = () => {
 
 const APP_OBSERVERS = `(() => {
   const smoke = window.__styleReloadSmoke
-  smoke.locationOwner = () => {
+  smoke.locationAppState = () => {
     const container = document.querySelector('.maplibregl-map')
     const key = container && Object.keys(container).find(name => name.startsWith('__reactFiber$'))
     let fiber = key && container[key]
     while (fiber) {
       // Read the rendered App hook state. Never invoke its callbacks or mutate it.
       if (fiber.type?.name === 'App') {
+        const state = {}
         let hook = fiber.memoizedState
         while (hook) {
           const value = hook.memoizedState
           if (value?.homeCenter && typeof value.revision === 'number') {
-            return structuredClone(value)
+            state.owner = structuredClone(value)
+          }
+          if (typeof value?.requestedNavigationPending === 'boolean' &&
+              typeof value.viewRevision === 'number') {
+            state.intent = structuredClone(value)
           }
           hook = hook.next
         }
+        return state
       }
       fiber = fiber.return
     }
     return null
   }
+  smoke.locationOwner = () => smoke.locationAppState()?.owner
   smoke.locationSnapshot = async () => ({
-    owner: smoke.locationOwner(),
+    ...smoke.locationAppState(),
     camera: (await smoke.snapshot())?.camera,
     view: smoke.locationView(),
   })
@@ -104,7 +111,8 @@ const APP_OBSERVERS = `(() => {
     let fiber = key && container[key]
     while (fiber) {
       if (fiber.memoizedProps?.viewCenter) {
-        return { center: structuredClone(fiber.memoizedProps.viewCenter), id: fiber.memoizedProps.viewRequestId }
+        return { center: structuredClone(fiber.memoizedProps.viewCenter), id: fiber.memoizedProps.viewRequestId,
+          label: fiber.memoizedProps.viewLabel }
       }
       fiber = fiber.return
     }
@@ -188,9 +196,8 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
   }
   const navigate = async (query) => {
     // Native Find, typing and submission exercise the actual React handlers.
-    await click({ x: 800, y: 300 })
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'f', code: 'KeyF', text: 'f' })
-    await cdp.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'f', code: 'KeyF' })
+    await settings()
+    await button('Find objects or places')
     await wait('document.getElementById("location-search-input")?.checkVisibility({ visibilityProperty: true })',
       'Find input')
     await wait('window.__styleReloadSmoke.findReady()', 'active Find owner')
@@ -256,8 +263,12 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
       await expectCenter(PLACE, 'selected place navigation')
     } else {
       const before = await snapshot()
+      assert.match(before.view.label, /^Home:/, 'Manual scenario starts at the session Home')
+      assert.equal(before.intent.requestedNavigationPending, true, 'Location navigation must still be pending')
+      await evaluate('window.__styleReloadSmoke.findMap().getCanvas().focus({ preventScroll: true })')
+      assert.equal(await evaluate('document.activeElement === window.__styleReloadSmoke.findMap().getCanvas()'), true)
+      assert.deepEqual(await snapshot(), before, 'Canvas focus must preserve the pre-pan App label and intent')
       // Native keyboard panning exercises TrafficMap's trusted manual input.
-      await click({ x: 800, y: 350 })
       await cdp.send('Input.dispatchKeyEvent', {
         type: 'keyDown', key: 'ArrowRight', code: 'ArrowRight',
         windowsVirtualKeyCode: 39, nativeVirtualKeyCode: 39,
@@ -268,7 +279,11 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
       })
       await flush()
       await settled()
-      assert.notDeepEqual((await snapshot()).camera, before.camera, 'Native manual input must move the camera')
+      const after = await snapshot()
+      assert.notDeepEqual(after.camera, before.camera, 'Native manual input must move the camera')
+      assert.equal(after.view.label, 'Custom view', 'Native keyboard pan must update the App active location')
+      assert.equal(after.intent.requestedNavigationPending, false, 'Native keyboard pan must fence pending location')
+      assert(after.intent.viewRevision > before.intent.viewRevision, 'Native keyboard pan must advance camera intent')
     }
     results.push({ kind, ...await preserveView(await snapshot(), FIRST_FIX) })
   }
