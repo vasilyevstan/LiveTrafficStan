@@ -8,6 +8,16 @@ user accounts or a server-side vessel history archive.
 
 Public production: <https://trackstan.xyz>
 
+**Application-review remediations (2026-11-29, #746):** the twenty accepted
+correctness, lifecycle, test, bundle-budget, dependency, and release-contract
+items in #747–#764 are deployed from application SHA
+`5832cb0fab6b5a39d172249b3ca72927615588fb`. The
+[release receipt](docs/hosting-and-deployment.md#application-review-remediation-release-746)
+records exact validation, production smoke, static-byte identity, and rollback
+versions. The separate #735 curation policy, deployed-zone protection evidence,
+and native workerd profiling remain blocked/deferred, not completed fixes.
+Later receipt-only documentation commits do not replace this running application.
+
 The map shows its application version, short exact release SHA and UTC build
 timestamp in the bottom-right corner so screenshots and reports identify the
 running static client without a diagnostic request.

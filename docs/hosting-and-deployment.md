@@ -4,6 +4,83 @@
 
 Decision date: **2026-09-19**
 
+### Application-review remediation release (#746)
+
+On **2026-11-29**, [release PR #765](https://github.com/vasilyevstan/LiveTrafficStan/pull/765)
+merged the twenty accepted remediation items from #747–#764 into `main` with
+a merge commit, preserving `dev`. Release head was
+`d2a0d4a069e3d9749a3874f1360d0096674891dc`; the running application/Worker source
+is `5832cb0fab6b5a39d172249b3ca72927615588fb`, built at
+`2026-11-29T04:35:17Z`. Later receipt-only documentation commits do not
+redeploy or replace that runtime.
+
+The release covers canonical offline navigation, truthful viewport/provider
+pauses, persisted refresh-fence visibility, marine readmission, bounded optional
+orbital diagnostics, strict Elron local timestamps, initial-JavaScript budgets,
+dependency updates, deterministic and fixture-browser regressions, and exact
+deployment/rollback identity contracts. It does not introduce provider
+activation, coordinate persistence, credential rotation, or admission resets.
+
+Exact-head release validation
+[46225141974](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46225141974)
+and canonical `push:main` validation
+[46225274038](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46225274038)
+passed. Feature PRs retain their pinned cross-family reviews and targeted
+evidence; final repository validation passed lint, typecheck, 269 files /
+3,271 tests, metadata/country/vessel/orbital checks, and build.
+
+Serialized production deployment
+[46225430070](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46225430070)
+passed explicit-profile validation, exact-current-main checks, protected
+credentials, prior-state capture, configured build/dry run, publication,
+active-version verification, and bounded production smoke. No pending
+environment approval was observed; the job entered its protected environment
+without a user wait. The existing profile remains private OCI aircraft relay,
+aircraft photos, plausible routes, Space-Track orbital/Starlink catalogs,
+marine supplementation, airport boards, and object sharing enabled.
+
+| Receipt field | Verified value |
+| --- | --- |
+| Active Cloudflare version | `5ea85ea1-775e-4ec2-830d-fa1d0ded4256` |
+| Prior active version | `018f2650-24ec-4522-9f6f-089ee066e03f` |
+| Prior known-good version | `018f2650-24ec-4522-9f6f-089ee066e03f` |
+| Prior application source | `d6ff14164df53ebebb71c4be2a12200255a3566f` |
+| index.html SHA-256 | `ba84ce122860ccf84b8fe026a2bf27d675b5600ba3bba3be2089ea369d85fc4b` |
+| sw.js SHA-256 | `434e938fbb21128c68f532fa441382dd0e28ee8ccd4413cf3e267b0eaef28592` |
+| Static Asset byte identity | `build-verified` |
+
+All eight bounded smoke groups passed: static assets, aircraft (including the
+wide-view private-relay probe), METAR, airport boards, orbital catalog,
+Starlink catalog, Digitraffic REST, and Digitraffic MQTT. The new deployment
+records its index/SW hashes and build timestamp in version metadata and verifies
+published bytes against the validated build. This is the first production use
+of that identity receipt, not a rollback drill.
+
+OCI Run Command `lts-release-5832cb0` succeeded with exit 0. The existing
+checksum-verified installer activated exact relay source
+`5832cb0fab6b5a39d172249b3ca72927615588fb`; provider-free health returned
+`status: ok` with that full SHA, and the service was active/enabled. Current
+and previous symlinks respectively identify this release and `d6ff141…`;
+the existing admission-state inode was unchanged across activation. The
+installer preserved the credential environment and admission path without
+rotating the token or resetting state. One connection-refused readiness poll
+preceded successful startup; it is not hidden. Cloudflare smoke success alone
+was not treated as proof of relay identity.
+
+Rollback retains the recorded prior known-good version and uses its own
+delivery/resources/Cron configuration through the protected serialized workflow.
+The older prior target has no newly invented byte hashes: its rollback must
+verify active version and release SHA while explicitly marking static-byte
+identity unverified. No live rollback, token rotation, KV/D1 reset, or state
+migration was performed.
+
+Deferred findings remain separate from the twenty accepted shipped fixes:
+L2-01 requires reviewed curation policy under existing #735 (no automatic
+pruning or expiry extension); L2-05 requires actual deployed-zone edge-rule
+evidence before making a protection claim; L2-06 requires real workerd
+CPU/peak-memory evidence rather than Node fanout timings. None is marked fixed.
+Earlier receipts below remain historical and compatible rollback evidence.
+
 TrackStan selects **Cloudflare Workers with Static Assets** as its
 production platform:
 
