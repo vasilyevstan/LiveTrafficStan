@@ -2660,14 +2660,24 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
+  -f prior_known_good_version_id=<recorded-known-good-cloudflare-version-id> \
   -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
   -f flight_route_enabled=true \
   -f orbital_catalog_enabled=true \
   -f starlink_catalog_enabled=true \
+  -f orbital_source=space-track \
   -f marine_supplement_enabled=true \
   -f airport_boards_enabled=true
 ```
+
+Every current dispatch must explicitly provide all feature settings and
+`orbital_source`; there are no silent feature defaults. The workflow rejects
+missing or invalid values before checking out or building the source. Set each
+value to the intended production profile rather than assuming the current
+profile. Also provide `prior_known_good_version_id` from the last successful
+production smoke receipt. The literal `none - bootstrap` is valid only when
+Cloudflare has no active deployment.
 
 The workflow:
 
@@ -2675,29 +2685,34 @@ The workflow:
 2. validates the SHA format without evaluating it as shell code;
 3. checks out exactly that SHA;
 4. fetches `origin/main` and requires exact equality;
-5. fails closed if either Cloudflare credential is absent and, for private
-   relay mode, if the protected relay authentication secret is absent or too
-   short;
-6. validates the committed orbital bootstrap and exact-NORAD NASA enrichment
-   manifest/assets without network access;
-7. builds the browser with the fixed aircraft-delivery choice plus the
-   requested aircraft-photo and plausible-route flags;
-8. reruns install, lint, type-check, all tests, build, and the normal
-   credential-free Wrangler dry run;
-9. when orbital acquisition is enabled, resolves or creates exactly one
-   reserved KV namespace;
-10. generates and dry-runs the exact Wrangler configuration with either one KV
+5. captures the prior active Worker version and its message, creation source,
+    and live Cron triggers, separately validates and records the supplied
+    prior known-good version and release SHA (or labels missing historical
+    release metadata `unverified`), and does so before any Cloudflare mutation;
+6. fails closed if either Cloudflare credential is absent and, for private
+    relay mode, if the protected relay authentication secret is absent or too
+    short;
+7. validates the committed orbital bootstrap and exact-NORAD NASA enrichment
+    manifest/assets without network access;
+8. builds the browser with the fixed aircraft-delivery choice plus the
+    requested aircraft-photo and plausible-route flags;
+9. reruns install, lint, type-check, all tests, build, and the normal
+    credential-free Wrangler dry run;
+10. when orbital acquisition is enabled, resolves or creates exactly one
+    reserved KV namespace;
+11. generates and dry-runs the exact Wrangler configuration with either one KV
     binding, one SQLite Durable Object coordinator, and one Cron, or none of
     those orbital resources;
-11. re-fetches and rechecks current `main` immediately before deployment;
-12. serializes production operations without canceling an in-progress deploy;
-13. updates the private Worker secret only when
+12. re-fetches and rechecks current `main` immediately before deployment;
+13. serializes production operations without canceling an in-progress deploy;
+14. updates the private Worker secret only when
     `aircraft_delivery=oci-private-relay`;
-14. deploys Worker code, exact VPC/KV/Durable Object bindings, trigger state,
+15. deploys Worker code, exact VPC/KV/Durable Object bindings, trigger state,
     delivery mode, and Static Assets;
-15. passes the source SHA as `RELEASE_SHA`;
-16. runs the bounded production smoke;
-17. records the URL, SHA, aircraft-delivery mode, orbital state/KV namespace,
+16. passes the source SHA as `RELEASE_SHA`;
+17. runs the bounded production smoke;
+18. records the active version, both prior version identities, URL, SHA,
+    aircraft-delivery mode, orbital state/KV namespace,
     route-enabled state, and result in the workflow summary and GitHub
     deployment.
 
@@ -2716,9 +2731,15 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
+  -f prior_known_good_version_id=<recorded-known-good-cloudflare-version-id> \
   -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
-  -f flight_route_enabled=true
+  -f flight_route_enabled=true \
+  -f orbital_catalog_enabled=true \
+  -f starlink_catalog_enabled=true \
+  -f orbital_source=space-track \
+  -f marine_supplement_enabled=true \
+  -f airport_boards_enabled=true
 ```
 
 `oci-private-relay` keeps the same browser URL and uses the exact checked VPC
@@ -2743,9 +2764,15 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
+  -f prior_known_good_version_id=<recorded-known-good-cloudflare-version-id> \
   -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
-  -f flight_route_enabled=true
+  -f flight_route_enabled=true \
+  -f orbital_catalog_enabled=true \
+  -f starlink_catalog_enabled=true \
+  -f orbital_source=space-track \
+  -f marine_supplement_enabled=true \
+  -f airport_boards_enabled=true
 ```
 
 This flag contains no credential and changes only the browser bundle. Use
@@ -3467,11 +3494,13 @@ recorded above.
 
 ### Activation contract
 
-`airport_boards_enabled` is an explicit default-false deployment input. It
-controls `VITE_AIRPORT_BOARDS_ENABLED`, Worker `AIRPORT_BOARDS_ENABLED` and the
-independent `AIRPORT_BOARD_COORDINATOR` binding. The declarative SQLite export
-remains when disabled so operational quota/retry fences are not deleted.
-There is no airport Cron, KV namespace or always-on feed connection.
+`airport_boards_enabled` is a required explicit string deployment input with
+no default; the workflow rejects omission or any value other than `true` or
+`false`. It controls `VITE_AIRPORT_BOARDS_ENABLED`, Worker
+`AIRPORT_BOARDS_ENABLED` and the independent `AIRPORT_BOARD_COORDINATOR`
+binding. The declarative SQLite export remains when disabled so operational
+quota/retry fences are not deleted. There is no airport Cron, KV namespace or
+always-on feed connection.
 
 The main-restricted production environment holds `AERODATABOX_RAPIDAPI_KEY`.
 `prepare-production-secrets.mjs` adds it only for the enabled mode to the same
@@ -3526,22 +3555,26 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
+  -f prior_known_good_version_id=<recorded-known-good-cloudflare-version-id> \
   -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
   -f flight_route_enabled=true \
   -f orbital_catalog_enabled=true \
   -f starlink_catalog_enabled=true \
+  -f orbital_source=space-track \
   -f marine_supplement_enabled=true \
   -f airport_boards_enabled=true
 ```
 
 Use `airport_boards_enabled=false` for the compatible disabled baseline,
-changing no other enabled input. A later deployment must preserve this
-explicit choice rather than inadvertently taking the new input's default.
+changing no other enabled input. Every later deployment must explicitly repeat
+the intended values; this workflow has no implicit feature profile.
 
 ## Supplemental marine activation and rollback
 
-`marine_supplement_enabled` is an explicit, default-false deployment input.
+`marine_supplement_enabled` is a required explicit string deployment input
+with no default; the workflow rejects omission or any value other than
+`true`/`false`.
 It controls both `VITE_MARINE_SUPPLEMENT_ENABLED` in the browser build and
 `MARINE_SUPPLEMENT_ENABLED` plus `MARINE_TRAFFIC_RELAY` in the Worker.
 `prepare-wrangler-config.mjs` preserves independent orbital/marine bindings.
@@ -4021,8 +4054,11 @@ For an initial deployment:
 
 After a subsequent version exists:
 
-1. record the prior known-good version and its deployment summary before
-   promotion;
+1. supply `prior_known_good_version_id` from a prior successful production
+   smoke receipt; do not infer it from the currently active version. The
+   pre-publish receipt separately records the active version, its message,
+   creation source and current Cron triggers, plus the known-good version ID,
+   release SHA and message;
 2. dispatch `.github/workflows/rollback-production.yml` from `main` with the
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
    public origin, artifact kind, `oci-private-relay` delivery mode, whether
