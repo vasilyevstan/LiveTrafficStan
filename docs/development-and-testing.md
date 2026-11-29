@@ -3832,8 +3832,11 @@ page or showing **REFRESH APP**; the next reload is controlled.
 Cold-offline acceptance clears the ordinary HTTP cache before reloading. It
 proves:
 
-- CacheStorage contains only root/index, five hashed Vite assets, manifest,
-  favicon, and two icons;
+- CacheStorage contains only the canonical root document, five hashed Vite
+  assets, manifest, favicon, and two icons; `/index.html` is not cached because
+  production redirects it to `/`;
+- offline navigation to either `/` or `/index.html` returns the cached root
+  response rather than a redirected document;
 - live traffic is explicitly unavailable and basemap tiles are explicitly not
   cached;
 - the source-free fallback keeps one MapLibre canvas;

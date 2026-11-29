@@ -18,8 +18,11 @@ const createWorkerHarness = ({
   activeCacheName,
   initialCacheHeaders = {},
   failAddAll = false,
+  redirectedCachePaths = [],
 } = {}) => {
   const listeners = new Map()
+  const cacheMatches = []
+  const redirectedPaths = new Set(redirectedCachePaths)
   const stores = new Map(
     Object.entries(initialCaches).map(([name, urls]) => [
       name,
@@ -73,11 +76,17 @@ const createWorkerHarness = ({
   class Response {
     constructor(
       body = new ArrayBuffer(0),
-      { status = 200, statusText = 'OK', headers = undefined } = {},
+      {
+        status = 200,
+        statusText = 'OK',
+        headers = undefined,
+        redirected = false,
+      } = {},
     ) {
       this.body = body
       this.status = status
       this.statusText = statusText
+      this.redirected = redirected
       this.headers =
         headers instanceof Headers ? headers : new Headers(headers)
     }
@@ -110,13 +119,17 @@ const createWorkerHarness = ({
       const key = requestKey.startsWith('http')
         ? new URL(requestKey).pathname
         : requestKey
+      cacheMatches.push(key)
       if (!stores.get(name).has(key)) return undefined
-      return new Response(new ArrayBuffer(0), {
+      const response = new Response(new ArrayBuffer(0), {
         headers:
           key === '/'
             ? new Headers(responseHeaders.get(name))
             : undefined,
+        redirected: redirectedPaths.has(key),
       })
+      response.cachePath = key
+      return response
     },
     put: async (request, response) => {
       const requestKey =
@@ -192,6 +205,7 @@ const createWorkerHarness = ({
     unregister,
     windows,
     responseHeaders,
+    cacheMatches,
   }
 }
 
@@ -231,7 +245,6 @@ describe('PWA shell generation', () => {
       '/favicon.svg',
       '/icons/livetrafficstan-192-v1.png',
       '/icons/livetrafficstan-512-v1.png',
-      '/index.html',
       '/manifest.webmanifest',
     ])
     expect(shellVersion(entries)).toMatch(/^[0-9a-f]{20}$/)
@@ -487,6 +500,33 @@ describe('PWA shell generation', () => {
 
     expect(response).toBeDefined()
     expect(harness.context.fetch).not.toHaveBeenCalled()
+  })
+
+  it('uses the canonical root response for an offline index navigation', async () => {
+    const source = renderServiceWorker({
+      version: 'current',
+      urls: ['/', '/assets/current.js'],
+    })
+    const harness = createWorkerHarness({
+      initialCaches: {
+        'livetrafficstan-shell-current': ['/', '/index.html'],
+      },
+      redirectedCachePaths: ['/index.html'],
+    })
+    harness.context.fetch.mockRejectedValueOnce(new Error('offline'))
+    runInNewContext(source, harness.context)
+
+    const response = await harness.dispatch('fetch', {
+      request: {
+        method: 'GET',
+        url: 'https://example.test/index.html',
+        mode: 'navigate',
+      },
+    })
+
+    expect(response?.cachePath).toBe('/')
+    expect(response?.redirected).toBe(false)
+    expect(harness.cacheMatches).toEqual(['/'])
   })
 
   it('preserves active metadata across a same-cache worker-only update', async () => {

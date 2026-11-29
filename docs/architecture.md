@@ -2369,16 +2369,17 @@ local retry instead of suspending the application.
 
 The precache allowlist contains only:
 
-- `/` and `/index.html`;
+- `/` (the canonical, non-redirected document);
 - built `/assets/*`;
 - `manifest.webmanifest`, `favicon.svg`, and the versioned 192/512 icons.
 
 It excludes `/api/*`, Digitraffic REST/MQTT, OpenFreeMap styles/tiles/glyphs/
 sprites, Photon, AWC, Planespotters API/CDN requests, aircraft metadata,
 airports, ports, and IndexedDB history. Root/index navigations are
-network-first with cached `index.html`
-fallback. Exact shell assets are cache-first; any other request is not handled
-by the service worker and receives no SPA fallback.
+network-first and fall back to the cached `/` response. Production redirects
+`/index.html` to `/`, so that URL is not precached. Exact shell assets are
+cache-first; any other request is not handled by the service worker and receives
+no SPA fallback.
 
 Lazy modules are still complete application-shell members. Splitting reduces
 first-document transfer, parse/evaluation, and advanced UI mount work; it does

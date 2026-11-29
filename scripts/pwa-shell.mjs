@@ -44,7 +44,6 @@ export const collectShellEntries = async (distDirectory) => {
   const assetFiles = await filesBelow(assetDirectory)
   const entries = [
     await shellEntry(distDirectory, '/', 'index.html'),
-    await shellEntry(distDirectory, '/index.html', 'index.html'),
   ]
 
   for (const publicPath of PUBLIC_SHELL_PATHS) {
@@ -218,7 +217,7 @@ const navigationResponse = async (request) => {
   try {
     return await fetch(request);
   } catch (error) {
-    const fallback = await matchOwnedCache('/index.html');
+    const fallback = await matchOwnedCache('/');
     if (fallback) return fallback;
     throw error;
   }
