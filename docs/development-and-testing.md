@@ -76,6 +76,7 @@ supplementary marine WebSocket; use the actual local Worker for those paths.
 | `npm run check:deploy` | Bundle the Worker and Static Assets without credentials or deployment |
 | `npm run preview:worker` | Build and run the actual local Cloudflare `workerd` boundary |
 | `npm run smoke:style-reload` | Opt-in, fixture-only local Chrome regression for the actual TrafficMap Light -> Dark -> Light `style.load` reinstall; not part of `npm test` or CI |
+| `npm run smoke:location-race` | Opt-in, fixture-only local Chrome regression for App-owned delayed location, explicit/manual navigation, session Home and timeout/retry races |
 
 ### Map-first phone workspace (#540 / #554 / #641)
 
@@ -5512,6 +5513,53 @@ blocked requests to `tiles.emodnet-bathymetry.eu` (282), `s3.amazonaws.com`
 (2), `rata.digitraffic.fi` (2), and one non-fixture local `/api/` path, and 12
 refused Chrome service connections (`www.google.com` 7, `accounts.google.com`
 4, `www.gstatic.com` 1). No temporary profile or Chrome process remained.
+
+## Location camera/Home race smoke (L5-02)
+
+Run `npm run smoke:location-race` (or set `CHROME_PATH` as above). It reuses the
+style-reload smoke's local Vite/Chrome/CDP lifecycle, request interception,
+refusing proxy, fixture styles/aircraft/MQTT, deadline and cleanup. The original
+Light -> Dark -> Light scenario remains separate and unchanged.
+
+This regression runs the actual unmodified App and TrafficMap. Before App
+loads, it installs synthetic permission and one-shot geolocation fixtures
+(no OS permission prompt), and a fixture-only online indicator. Native CDP
+input opens Find, types/submits coordinates or a synthetic place query,
+selects the place result, pans with ArrowRight, and clicks Center.
+Only the exact synthetic Photon query is fulfilled locally; all other
+external requests remain blocked. Coordinates are invented, never acquired
+from the OS or sent to a real provider.
+
+The five isolated page scenarios cover:
+
+- a granted startup fix arriving after coordinate navigation;
+- a requested fix arriving after newer coordinate navigation, selected place
+  navigation, or trusted manual keyboard panning;
+- request A timing out, retry B succeeding, then A's success callback arriving
+  last without changing B's Home, location revision, view request or camera.
+
+For the first four, the delayed fix updates App's session Home rounded to
+three decimal places without changing the settled camera or issuing a view
+request. The next Center uses that Home. The retry scenario checks the
+19,999/20,000 ms timeout boundary, preserved fallback Home/camera and visible
+timeout message, successful retry navigation, and Center retaining B's Home.
+The deterministic fake clock advances only the browser geolocation fixture's
+timeout callbacks: App receives the same configured `getCurrentPosition`
+options, while MapLibre, provider cadence and animation clocks remain real.
+No real 20-second wait is needed.
+
+Read-only React fiber observers inspect the actual rendered App location state
+and TrafficMap view props; they never invoke application callbacks or modify
+state. Assertions also check the real settled MapLibre camera, target projection
+inside the canvas, and retained map/canvas ownership. Center's target is the
+App-requested Home, not necessarily the full-canvas midpoint because the
+existing layout-aware framing is preserved.
+
+The smoke is opt-in, not part of Vitest or CI. Focused fixture routing/clock
+tests run with `npm test -- --run scripts/smoke-location-race.test.mjs
+scripts/smoke-style-reload.test.mjs src/app/locationCameraIntent.test.ts
+src/app/geolocation.test.ts`. Local Chrome coverage is not OS geolocation,
+physical touch/device, real Photon/provider, or production acceptance.
 
 Limitations: the fixture styles have no vector sources, so this proves neither
 actual OpenFreeMap vector tiles nor cartographic rendering; keep the

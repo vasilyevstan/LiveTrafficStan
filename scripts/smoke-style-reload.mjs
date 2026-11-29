@@ -561,7 +561,12 @@ const connectCdp = async (endpoint) => {
   return { send, waitForEvent, on, evaluate, close }
 }
 
-const run = async () => {
+export const runFixtureSmoke = async ({
+  bootstrap = '',
+  scenario,
+  classify = classifyRequest,
+  label = 'style-reload-smoke',
+} = {}) => {
   const evidence = {}
   const cacheRoot = path.join(ROOT, 'node_modules', '.cache')
   await mkdir(cacheRoot, { recursive: true })
@@ -584,7 +589,7 @@ const run = async () => {
     return cleanupPromise
   }
   const interrupt = (reason, code = 130) => {
-    console.error(`[style-reload-smoke] FAIL: interrupted by ${reason}`)
+    console.error(`[${label}] FAIL: interrupted by ${reason}`)
     cleanup().finally(() => process.exit(code))
   }
   process.once('SIGINT', interrupt)
@@ -629,7 +634,7 @@ const run = async () => {
       }
       if (message.method !== 'Fetch.requestPaused') return
       const { requestId, request } = message.params
-      const route = classifyRequest(request.url, vite.origin)
+      const route = classify(request.url, vite.origin)
       const at = Date.now()
       let action
       if (request.url.startsWith('https://interception-probe.invalid/')) {
@@ -654,6 +659,8 @@ const run = async () => {
       } else if (route.kind === 'glyphs') {
         requests.glyphs += 1
         action = fulfill(requestId, 200, new Uint8Array(), 'application/x-protobuf')
+      } else if (route.kind === 'fixture') {
+        action = fulfillJson(requestId, route.body)
       } else if (route.kind === 'marine') {
         requests.marine.push({ at, url: new URL(request.url).pathname })
         action = fulfillJson(requestId, route.body)
@@ -684,12 +691,27 @@ const run = async () => {
     evidence.interceptionProbe = probe
 
     await cdp.send('Page.addScriptToEvaluateOnNewDocument', {
-      source: `(${PAGE_BOOTSTRAP.toString()})(${JSON.stringify(MQTT_URL)})`,
+      source: `(${PAGE_BOOTSTRAP.toString()})(${JSON.stringify(MQTT_URL)});${bootstrap}`,
     })
     const loaded = cdp.waitForEvent((message) => message?.method === 'Page.loadEventFired', WAIT_MS, 'app load')
     await cdp.send('Page.navigate', { url: `${vite.origin}/` })
     await loaded
     await cdp.evaluate(PAGE_HELPERS)
+
+    if (scenario) {
+      Object.assign(evidence, await scenario({ cdp, origin: vite.origin, helpers: PAGE_HELPERS }))
+      assert.deepEqual(await cdp.evaluate('window.__styleReloadSmoke.refusedSockets'), [])
+      assert.deepEqual(sink.attempts.filter((attempt) => !isBrowserServiceAttempt(attempt)), [],
+        'Traffic escaped CDP interception')
+      assert.deepEqual(failures, [], failures.join('\n'))
+      Object.assign(evidence, {
+        blockedRequestsByHost: countByHost(requests.blocked),
+        canceledInterceptionsByHost: countByHost(requests.canceled),
+        refusedBrowserServicesByHost: countByHost(sink.attempts.filter(isBrowserServiceAttempt)),
+      })
+      console.log(`[${label}] PASS ${JSON.stringify(evidence, null, 2)}`)
+      return
+    }
 
     log('waiting for the fixture Light style, first aircraft poll and fixture MQTT subscription')
     await cdp.evaluate(`window.__styleReloadSmoke.waitFor(async () => {
@@ -836,8 +858,8 @@ const run = async () => {
     })
     console.log(`[style-reload-smoke] PASS ${JSON.stringify(evidence, null, 2)}`)
   } catch (error) {
-    console.error(`[style-reload-smoke] FAIL: ${error.stack ?? error}`)
-    console.error(`[style-reload-smoke] partial evidence ${JSON.stringify(evidence)}`)
+    console.error(`[${label}] FAIL: ${error.stack ?? error}`)
+    console.error(`[${label}] partial evidence ${JSON.stringify(evidence)}`)
     process.exitCode = 1
   } finally {
     clearTimeout(deadline)
@@ -848,5 +870,5 @@ const run = async () => {
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  await run()
+  await runFixtureSmoke()
 }
