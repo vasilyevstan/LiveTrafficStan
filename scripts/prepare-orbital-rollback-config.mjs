@@ -97,7 +97,7 @@ if (config.assets?.directory) {
     config.assets.directory,
   )
 }
-config.triggers = { crons: [] }
+delete config.triggers
 delete config.kv_namespaces
 config.vars = {
   ...config.vars,

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest'
 const repositoryRoot = resolve(import.meta.dirname, '..')
 
 describe('orbital-disabled rollback compatibility', () => {
-  it('retains the coordinator namespace without a binding or Cron', () => {
+  it('retains the coordinator namespace without bindings or mutating Cron', () => {
     const directory = mkdtempSync(join(tmpdir(), 'lts-orbital-rollback-'))
     const output = join(directory, 'wrangler.jsonc')
     const wrapper = join(directory, 'worker.ts')
@@ -29,7 +29,7 @@ describe('orbital-disabled rollback compatibility', () => {
     expect(config.assets.directory).toBe(join(repositoryRoot, 'dist'))
     expect(config.kv_namespaces).toBeUndefined()
     expect(config.durable_objects).toBeUndefined()
-    expect(config.triggers).toEqual({ crons: [] })
+    expect(config.triggers).toBeUndefined()
     expect(config.exports.OrbitalCatalogCoordinator).toEqual({
       type: 'durable-object',
       storage: 'sqlite',
@@ -63,7 +63,7 @@ describe('orbital-disabled rollback compatibility', () => {
       { name: 'MARINE_TRAFFIC_RELAY', class_name: 'MarineTrafficRelay' },
       { name: 'AIRPORT_BOARD_COORDINATOR', class_name: 'AirportBoardCoordinator' },
     ])
-    expect(config.triggers.crons).toEqual([])
+    expect(config.triggers).toBeUndefined()
     expect(readFileSync(wrapper, 'utf8')).not.toContain('export class AirportBoardCoordinator')
   })
 

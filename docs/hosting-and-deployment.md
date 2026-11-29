@@ -1536,6 +1536,9 @@ Both deployment and rollback records distinguish a completed operation from
 smoke success. The check report includes the expected SHA, target origin,
 individual results and one overall `passed`, `metar-unavailable`,
 `check-failure` or `incomplete` outcome. Only all-passing checks produce success.
+Rollback smoke and its receipt are pinned to `https://trackstan.xyz`; the
+dispatch URL is rejected unless it names that canonical origin, so a healthy
+workers.dev endpoint cannot mask a broken public site.
 Provider-only guidance requires a qualified METAR `504` and every other check
 passing; it reports an unverified METAR success contract and no demonstrated
 release regression, not proof that rollback could never help. Missing reports,
@@ -4083,6 +4086,10 @@ must never be left on the older version merely to preserve rollback evidence.
 Cron triggers are deployment-level state rather than safely assumed to follow
 a version rollback. The workflow derives the target source from the selected
 Cloudflare version and explicitly applies a checked trigger config:
+compatible rollback uploads omit `triggers`, so no schedule is changed before
+the exact target version and release SHA are confirmed. It restores the
+target-derived Cron only after confirmation and verifies the active version
+again afterward.
 
 - orbital target enabled with Space-Track: restore `17,47 * * * *`;
 - orbital target enabled with CelesTrak or no historical source binding:

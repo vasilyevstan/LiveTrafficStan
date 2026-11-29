@@ -57,8 +57,16 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain("steps.smoke.outputs.smoke_result || 'incomplete'")
     expect(workflow).toContain("steps.restore-cron.outcome == 'success'")
     expect(workflow).toContain(
-      '"${{ inputs.deployment_url }}"\n          "${{ inputs.target_sha }}"\n          "${{ inputs.aircraft_delivery }}"',
+      '"$DEPLOYMENT_URL"\n          "${{ inputs.target_sha }}"\n          "${{ inputs.aircraft_delivery }}"',
     )
+    expect(workflow).toContain(
+      'description: Canonical public production URL; must be https://trackstan.xyz',
+    )
+    expect(workflow).toContain(
+      'if [[ "$DEPLOYMENT_URL" != "https://trackstan.xyz" ]]',
+    )
+    expect(workflow).toContain('url: https://trackstan.xyz')
+    expect(workflow).toContain('DEPLOYMENT_URL: https://trackstan.xyz')
     expect(smoke).toContain(
       "await import('../worker/orbitalCatalog.ts')",
     )

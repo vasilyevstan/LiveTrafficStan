@@ -28,7 +28,7 @@ on:
         required: false
         type: string
       deployment_url:
-        description: Exact public production URL to smoke after rollback
+        description: Canonical public production URL; must be https://trackstan.xyz
         required: true
         type: string
       artifact:
@@ -89,7 +89,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: production
-      url: ${{ inputs.deployment_url }}
+      url: https://trackstan.xyz
     env:
       WRANGLER_SEND_METRICS: false
 
@@ -135,8 +135,8 @@ jobs:
               exit 1
             fi
           fi
-          if [[ ! "$DEPLOYMENT_URL" =~ ^https://[A-Za-z0-9.-]+/?$ ]]; then
-            echo "The deployment URL must be an HTTPS origin without a path." >&2
+          if [[ "$DEPLOYMENT_URL" != "https://trackstan.xyz" ]]; then
+            echo "Rollback smoke must use the canonical https://trackstan.xyz origin." >&2
             exit 1
           fi
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" && "$AIRCRAFT_DELIVERY" != "worker-proxy" ]]; then
@@ -480,9 +480,11 @@ jobs:
       - name: Smoke rolled-back application
         id: smoke
         if: always() && (steps.rollback.outcome != 'skipped' || steps.compatible-deploy.outcome != 'skipped')
+        env:
+          DEPLOYMENT_URL: https://trackstan.xyz
         run: >-
           node scripts/smoke-production.mjs
-          "${{ inputs.deployment_url }}"
+          "$DEPLOYMENT_URL"
           "${{ inputs.target_sha }}"
           "${{ inputs.aircraft_delivery }}"
           "${{ steps.target-orbital.outputs.enabled }}"
@@ -495,7 +497,7 @@ jobs:
       - name: Record rollback
         if: always() && (steps.rollback.outcome != 'skipped' || steps.compatible-deploy.outcome != 'skipped')
         env:
-          DEPLOYMENT_URL: ${{ inputs.deployment_url }}
+          DEPLOYMENT_URL: https://trackstan.xyz
           TARGET_SHA: ${{ inputs.target_sha }}
           TARGET_VERSION_ID: ${{ inputs.target_version_id }}
           ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
