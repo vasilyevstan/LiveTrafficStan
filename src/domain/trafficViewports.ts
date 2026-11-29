@@ -9,6 +9,7 @@ const RADIUS_EPSILON_KM = 0.000_001
 export interface TrafficViewportScopes {
   aircraft: TrafficViewport | null
   marine: TrafficViewport | null
+  eligibility: ViewportAssessment['kind'] | 'unassessed'
 }
 
 export const viewportWithinMaximum = (
@@ -33,6 +34,7 @@ export const trafficViewportScopes = (
   return {
     aircraft,
     marine: viewportWithinMaximum(aircraft, marineMaximumRadiusKm),
+    eligibility: assessment?.kind ?? 'unassessed',
   }
 }
 
