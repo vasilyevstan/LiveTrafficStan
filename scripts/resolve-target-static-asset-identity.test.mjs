@@ -14,7 +14,7 @@ const timestamp = '2026-11-18T12:34:56Z'
 
 const resolveIdentity = (
   bindings,
-  { index = '', sw = '', releaseTimestamp = '' } = {},
+  { index = '', sw = '', releaseTimestamp = '', requireMetadata = false } = {},
 ) => {
   const directory = mkdtempSync(join(tmpdir(), 'lts-target-static-identity-'))
   const versionPath = join(directory, 'version.json')
@@ -23,7 +23,15 @@ const resolveIdentity = (
   try {
     execFileSync(
       process.execPath,
-      [script, versionPath, index, sw, releaseTimestamp, outputPath],
+      [
+        script,
+        versionPath,
+        index,
+        sw,
+        releaseTimestamp,
+        outputPath,
+        ...(requireMetadata ? ['--require-metadata'] : []),
+      ],
       { stdio: ['ignore', 'pipe', 'pipe'] },
     )
     return readFileSync(outputPath, 'utf8')
@@ -74,5 +82,27 @@ describe('rollback target Static Asset identity', () => {
     expect(() =>
       resolveIdentity([{ name: 'RELEASE_INDEX_SHA256', type: 'plain_text', text: indexSha256 }]),
     ).toThrow()
+  })
+
+  it('requires complete version metadata when verifying a newly published version', () => {
+    expect(() =>
+      resolveIdentity(
+        [{ name: 'RELEASE_SHA', type: 'plain_text', text: 'a'.repeat(40) }],
+        {
+          index: indexSha256,
+          sw: swSha256,
+          releaseTimestamp: timestamp,
+          requireMetadata: true,
+        },
+      ),
+    ).toThrow('Cloudflare version release identity metadata is unavailable')
+    expect(
+      resolveIdentity(recordedBindings, {
+        index: indexSha256,
+        sw: swSha256,
+        releaseTimestamp: timestamp,
+        requireMetadata: true,
+      }),
+    ).toContain('identity-mode=recorded')
   })
 })

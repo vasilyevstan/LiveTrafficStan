@@ -6,14 +6,21 @@ const [
   expectedSwSha256,
   expectedReleaseTimestamp,
   outputPath,
+  ...options
 ] = process.argv.slice(2)
 const sha256Pattern = /^[0-9a-f]{64}$/
+const requireMetadata = options.length === 1 && options[0] === '--require-metadata'
 
-if (!versionPath || outputPath === undefined || process.argv.length !== 7) {
+if (
+  !versionPath ||
+  outputPath === undefined ||
+  options.length > 1 ||
+  (options.length === 1 && !requireMetadata)
+) {
   throw new Error(
     'Usage: node scripts/resolve-target-static-asset-identity.mjs ' +
       '<version.json> <index-sha256-or-empty> <sw-sha256-or-empty> ' +
-      '<release-timestamp-or-empty> <github-output>',
+      '<release-timestamp-or-empty> <github-output> [--require-metadata]',
   )
 }
 
@@ -56,6 +63,10 @@ const metadata = Object.fromEntries(
   }),
 )
 const hasMetadata = Object.values(metadata).some(Boolean)
+
+if (requireMetadata && !hasMetadata) {
+  throw new Error('Cloudflare version release identity metadata is unavailable')
+}
 
 let indexSha256 = expectedIndexSha256
 let swSha256 = expectedSwSha256

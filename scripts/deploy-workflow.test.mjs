@@ -220,6 +220,7 @@ describe('production deployment workflow', () => {
     expect(workflow).toContain(
       'node scripts/resolve-target-static-asset-identity.mjs',
     )
+    expect(workflow).toContain('--require-metadata')
     expect(workflow).toContain('--var "RELEASE_INDEX_SHA256:$INDEX_SHA256"')
     expect(workflow).toContain('--var "RELEASE_SW_SHA256:$SERVICE_WORKER_SHA256"')
     expect(workflow).toContain('--var "RELEASE_TIMESTAMP:$RELEASE_TIMESTAMP"')

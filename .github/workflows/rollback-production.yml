@@ -488,7 +488,8 @@ jobs:
               "$INDEX_SHA256" \
               "$SERVICE_WORKER_SHA256" \
               "$RELEASE_TIMESTAMP" \
-              "$RUNNER_TEMP/active-static-asset-identity.out"
+              "$RUNNER_TEMP/active-static-asset-identity.out" \
+              --require-metadata
           fi
           echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
           echo "confirmed=true" >> "$GITHUB_OUTPUT"

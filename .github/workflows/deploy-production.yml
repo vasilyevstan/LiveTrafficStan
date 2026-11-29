@@ -377,7 +377,8 @@ jobs:
             "$INDEX_SHA256" \
             "$SERVICE_WORKER_SHA256" \
             "$RELEASE_TIMESTAMP" \
-            "$GITHUB_OUTPUT"
+            "$GITHUB_OUTPUT" \
+            --require-metadata
           echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
 
       - name: Remove production secrets file

@@ -198,6 +198,7 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain(
       'node "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"',
     )
+    expect(workflow).toContain('--require-metadata')
     expect(workflow).toContain('Validate compatible target build inputs')
     expect(workflow).toContain('Resolve rollback build timestamp')
     expect(workflow).toContain(
