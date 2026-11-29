@@ -6250,6 +6250,8 @@ boundary that is not demand-triggered: they load right after map construction.
 gzip-9/Brotli-11 checks:
 
 - entry JavaScript: at most 545 KiB gzip and 440 KiB Brotli;
+- initial JavaScript (entry plus every modulepreload JavaScript URL): at most
+  556 KiB gzip and 450 KiB Brotli, measured as a separate sum;
 - vessel flag pixels: at most 60 KiB gzip;
 - orbital advanced UI: at most 12 KiB gzip;
 - airport details/board: at most 8 KiB gzip;
