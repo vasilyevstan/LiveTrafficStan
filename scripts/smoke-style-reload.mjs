@@ -566,6 +566,7 @@ export const runFixtureSmoke = async ({
   scenario,
   classify = classifyRequest,
   label = 'style-reload-smoke',
+  viewport = { ...VIEWPORT, mobile: false },
 } = {}) => {
   const evidence = {}
   const cacheRoot = path.join(ROOT, 'node_modules', '.cache')
@@ -679,11 +680,16 @@ export const runFixtureSmoke = async ({
     await cdp.send('Page.enable')
     await cdp.send('Network.enable')
     await cdp.send('Fetch.enable', { patterns: [{ urlPattern: '*', requestStage: 'Request' }] })
+    const { width, height, mobile = false, screenWidth, screenHeight } = viewport
     await cdp.send('Emulation.setDeviceMetricsOverride', {
-      ...VIEWPORT,
+      width,
+      height,
       deviceScaleFactor: 1,
-      mobile: false,
+      mobile,
+      ...(screenWidth === undefined ? {} : { screenWidth }),
+      ...(screenHeight === undefined ? {} : { screenHeight }),
     })
+    if (mobile) await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 1 })
     // Fail closed: prove interception owns external requests before the app loads.
     const probe = await cdp.evaluate(`fetch('https://interception-probe.invalid/', { cache: 'no-store' })
       .then(() => 'reached', (error) => 'blocked: ' + error.name)`)
