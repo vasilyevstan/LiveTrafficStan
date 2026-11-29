@@ -1748,6 +1748,25 @@ requests. The revision preserves the original membership-source date and
 digest and does not relax exact membership, element age, hard expiry, the
 perigee floor, or refresh cadence.
 
+A reviewed v6 curation update for #735 removes six short-lived ISS/Tiangong
+visiting vehicles from v5, leaving 443 required IDs: `68837` PROGRESS-MS 34,
+`69049` TIANZHOU-10, `69180` SHENZHOU-23, `100057` SOYUZ-MS 29, `100712`
+PROGRESS-MS 35, and `100882` CREW DRAGON 13. Their temporary visits and returns
+make them unsuitable as all-or-nothing pinned membership. The revision preserves
+the original source retrieval time and digest because it changes the reviewed
+selection, not the underlying CelesTrak source bytes. It retains the 300 km
+runtime rejection, 24-hour hard expiry, two-hour element refresh, and complete
+snapshot publication. The existing production snapshot is not forced or
+rewritten by this reference update; the next ordinary admitted refresh uses v6.
+
+A monthly GitHub Actions reminder creates one dated review issue linked to #735
+and records the exact current reference revision, retrieval time, member count,
+and digest. The review compares membership with current decay/visiting-object
+evidence and assesses the altitude margin for proposed additions. It does not
+fetch orbital data, force the two-hour element refresh, or mutate membership;
+any catalog change remains a separately reviewed pull request. A completed
+month is not reopened, and a later month receives its own review record.
+
 The separate Starlink GP predicate requests public, undecayed `PAYLOAD` rows
 whose names contain `STARLINK` and whose epochs satisfy the source's ten-day
 window. Every returned row is validated, not just the eventual sample; a bounded
