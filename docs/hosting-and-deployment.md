@@ -272,6 +272,12 @@ all operational/physical/source/retry fences, exact-SHA CI and persistent
 dev remain unchanged. The all-feature dry run is configuration/bundle
 evidence, not a production deployment or provider qualification.
 
+Before production credentials or deploy-specific work, dispatch waits up to
+three minutes for the canonical GitHub Actions `push`-to-`main` `validate`
+workflow run on the exact deployment SHA and verifies its successful
+`validate` check run. The selected production profile still runs its own
+bundle checks and smoke.
+
 Existing tabs use ordinary Settings / REFRESH APP or a normal reload;
 never clear preferences/private history to obtain the feature. Reuse
 unchanged accepted installed-update evidence because no PWA/state contract

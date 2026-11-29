@@ -62,6 +62,8 @@ on:
         type: boolean
 
 permissions:
+  actions: read
+  checks: read
   contents: read
   deployments: write
 
@@ -120,6 +122,53 @@ jobs:
           test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
           test "$(git rev-parse origin/main)" = "$EXPECTED_SHA"
 
+      - name: Require exact-main validation
+        env:
+          EXPECTED_SHA: ${{ inputs.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..18}; do
+            run="$(gh api \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/validate.yml/runs?head_sha=$EXPECTED_SHA&event=push&branch=main&per_page=100" \
+              --jq '[.workflow_runs[] | select(.path == ".github/workflows/validate.yml" and .event == "push" and .head_branch == "main" and .head_sha == env.EXPECTED_SHA)] | sort_by(.id) | last // {} | [.id // "", .status // "", .conclusion // ""] | @tsv')"
+            IFS=$'\t' read -r run_id run_status run_conclusion <<< "$run"
+            if [[ "$run_status" == completed ]]; then
+              if [[ "$run_conclusion" != success ]]; then
+                echo "Canonical main-push validation for $EXPECTED_SHA concluded $run_conclusion." >&2
+                exit 1
+              fi
+
+              check_run_id="$(gh api \
+                "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=latest&per_page=100" \
+                --jq '[.jobs[] | select(.name == "validate" and .head_sha == env.EXPECTED_SHA)] | sort_by(.id) | last | .check_run_url // "" | split("/") | last')"
+              if [[ ! "$check_run_id" =~ ^[0-9]+$ ]]; then
+                echo "Canonical validate run did not expose a valid check-run ID." >&2
+                exit 1
+              fi
+              check_run="$(gh api \
+                "repos/$GITHUB_REPOSITORY/check-runs/$check_run_id" \
+                --jq '[.name, .head_sha, .status, .conclusion, .app.slug] | @tsv')"
+              IFS=$'\t' read -r check_name check_sha check_status check_conclusion check_app <<< "$check_run"
+              if [[ "$check_name" == validate &&
+                "$check_sha" == "$EXPECTED_SHA" &&
+                "$check_status" == completed &&
+                "$check_conclusion" == success &&
+                "$check_app" == github-actions ]]; then
+                echo "Canonical GitHub Actions validate passed for exact main SHA $EXPECTED_SHA."
+                exit 0
+              fi
+              echo "The exact-main validate check run is not a successful GitHub Actions check." >&2
+              exit 1
+            fi
+
+            if [[ "$attempt" -lt 18 ]]; then
+              echo "Waiting for canonical push:main validation for $EXPECTED_SHA ($attempt/18)."
+              sleep 10
+            fi
+          done
+          echo "No successful canonical push:main validation for $EXPECTED_SHA within three minutes." >&2
+          exit 1
+
       - name: Verify deployment credentials
         env:
           AIRCRAFT_DELIVERY: ${{ inputs.aircraft_delivery }}
@@ -153,24 +202,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Lint
-        run: npm run lint
-
-      - name: Type-check
-        run: npm run typecheck
-
-      - name: Test
-        run: npm test -- --run
-
-      - name: Check vessel photos
-        run: npm run check:vessel-photos
-
-      - name: Check orbital catalog
-        run: npm run check:orbital-catalog
-
-      - name: Check orbital enrichment
-        run: npm run check:orbital-enrichment
 
       - name: Check Starlink catalog
         if: inputs.starlink_catalog_enabled
