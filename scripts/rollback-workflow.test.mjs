@@ -101,9 +101,10 @@ describe('production rollback workflow', () => {
       'VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}',
     )
     expect(workflow).toContain('aircraft_delivery:')
-    expect(workflow).toContain('          - worker-proxy')
+    expect(workflow).toContain('default: oci-private-relay')
     expect(workflow).toContain('          - oci-private-relay')
-    expect(workflow).toContain('          - adsb-lol-direct')
+    expect(workflow).not.toContain('          - worker-proxy')
+    expect(workflow).not.toContain('          - adsb-lol-direct')
     expect(workflow).toContain(
       'aircraft_endpoint_explicit:',
     )
@@ -114,7 +115,16 @@ describe('production rollback workflow', () => {
       'export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"',
     )
     expect(workflow).toContain(
-      'An implicit aircraft endpoint is valid only for worker-proxy targets.',
+      'Production rollback supports only the private OCI relay delivery mode.',
+    )
+    expect(workflow).toContain(
+      'Rollback requires a target build with an explicitly configured aircraft endpoint.',
+    )
+    expect(workflow.indexOf('Production rollback supports only the private OCI relay delivery mode.')).toBeLessThan(
+      workflow.indexOf('npx wrangler rollback'),
+    )
+    expect(workflow.indexOf('Production rollback supports only the private OCI relay delivery mode.')).toBeLessThan(
+      workflow.indexOf('npx wrangler deploy'),
     )
     expect(workflow).toContain(
       'VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}',

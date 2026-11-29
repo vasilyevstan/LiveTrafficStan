@@ -2952,10 +2952,10 @@ VITE_AIRCRAFT_ENDPOINT=https://api.adsb.lol npm run build
 
 This proves only bundle configuration. Real acceptance additionally requires
 provider approval and a browser-origin response whose success and throttling
-states expose usable CORS. The production and rollback workflows pass `worker-proxy`,
-`oci-private-relay`, or `adsb-lol-direct` as the third argument to
-`scripts/smoke-production.mjs`; arbitrary endpoint strings are never workflow
-inputs. Private-relay smoke honors only a numeric, bounded local
+states expose usable CORS. The production and rollback workflows pass only `oci-private-relay` as the
+third argument to `scripts/smoke-production.mjs`; arbitrary endpoint strings
+and unsupported delivery modes are rejected before publish. Private-relay
+smoke honors only a numeric, bounded local
 `503 Retry-After`, retries at most twelve times, and still requires a real
 `200` aircraft payload before accepting the release. Each delay is at most
 30 seconds, so the maximum admission sleep is 330 seconds inside one

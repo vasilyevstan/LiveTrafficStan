@@ -45,14 +45,12 @@ on:
         default: false
         type: boolean
       aircraft_delivery:
-        description: Aircraft delivery path used by the target version
+        description: Supported production aircraft delivery path
         required: true
-        default: worker-proxy
+        default: oci-private-relay
         type: choice
         options:
-          - worker-proxy
           - oci-private-relay
-          - adsb-lol-direct
       aircraft_endpoint_explicit:
         description: Whether the target build explicitly set VITE_AIRCRAFT_ENDPOINT
         required: true
@@ -139,8 +137,12 @@ jobs:
             echo "Rollback smoke must use the canonical https://trackstan.xyz origin." >&2
             exit 1
           fi
-          if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" && "$AIRCRAFT_DELIVERY" != "worker-proxy" ]]; then
-            echo "An implicit aircraft endpoint is valid only for worker-proxy targets." >&2
+          if [[ "$AIRCRAFT_DELIVERY" != "oci-private-relay" ]]; then
+            echo "Production rollback supports only the private OCI relay delivery mode." >&2
+            exit 1
+          fi
+          if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" ]]; then
+            echo "Rollback requires a target build with an explicitly configured aircraft endpoint." >&2
             exit 1
           fi
 
@@ -292,7 +294,7 @@ jobs:
         if: inputs.artifact == 'application'
         env:
           VITE_RELEASE_SHA: ${{ inputs.target_sha }}
-          AIRCRAFT_ENDPOINT: ${{ inputs.aircraft_delivery == 'adsb-lol-direct' && 'https://api.adsb.lol' || '/api/aircraft' }}
+          AIRCRAFT_ENDPOINT: /api/aircraft
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
@@ -322,7 +324,7 @@ jobs:
         if: inputs.artifact == 'pwa-retirement'
         env:
           VITE_RELEASE_SHA: ${{ inputs.target_sha }}
-          AIRCRAFT_ENDPOINT: ${{ inputs.aircraft_delivery == 'adsb-lol-direct' && 'https://api.adsb.lol' || '/api/aircraft' }}
+          AIRCRAFT_ENDPOINT: /api/aircraft
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
