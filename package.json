@@ -25,6 +25,7 @@
     "typecheck": "tsc -b --pretty false",
     "lint": "oxlint .",
     "preview:worker": "npm run build && wrangler dev",
+    "smoke:style-reload": "node scripts/smoke-style-reload.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "update:aircraft-metadata": "node scripts/update-aircraft-metadata.mjs",

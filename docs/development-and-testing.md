@@ -75,6 +75,7 @@ supplementary marine WebSocket; use the actual local Worker for those paths.
 | `npm run preview` | Serve the production bundle with the local aircraft/METAR proxies |
 | `npm run check:deploy` | Bundle the Worker and Static Assets without credentials or deployment |
 | `npm run preview:worker` | Build and run the actual local Cloudflare `workerd` boundary |
+| `npm run smoke:style-reload` | Opt-in, fixture-only local Chrome regression for the actual TrafficMap Light -> Dark -> Light `style.load` reinstall; not part of `npm test` or CI |
 
 ### Map-first phone workspace (#540 / #554 / #641)
 
@@ -5434,6 +5435,90 @@ and makes no provider request.
 Do not repeatedly use the local edge check as a provider load loop. All path,
 timeout, body-size, redirect, status, `Retry-After`, and cancellation cases use
 mocked deterministic tests.
+
+## Style reload smoke
+
+`scripts/smoke-style-reload.mjs` is an opt-in local regression for the real
+TrafficMap theme reload. The installer unit test in `trafficStyle.test.ts`
+cannot exercise the actual `map.setStyle` -> `style.load` path, canvas and
+camera ownership, selection, pickability, trails, or provider lifecycle, so
+this smoke drives the unmodified app in installed Chrome:
+
+```sh
+npm run smoke:style-reload
+# or, with a non-default Chrome binary:
+CHROME_PATH=/path/to/chrome node scripts/smoke-style-reload.mjs
+```
+
+It needs only Node 24 (built-in `fetch`/`WebSocket`), the existing Vite and
+React plugin, and a local Chrome; it adds no dependency and is not part of
+`npm test`, the merge checklist, or CI. The script:
+
+- starts Vite programmatically on an ephemeral `127.0.0.1` port with
+  `configFile: false`, so the ADSB.fi and AWC dev proxies are absent, and
+  clears `VITE_*` overrides (photos, flight routes, airport boards, object
+  sharing, and the marine supplement are disabled);
+- launches headless Chrome with a throwaway profile under
+  `node_modules/.cache/style-reload-smoke-*`, DevTools on port `0`, every
+  non-loopback host resolved to `NOTFOUND`, and a loopback refusing proxy
+  sink;
+- enables CDP `Fetch` interception for every request and fails closed unless
+  a probe `https://interception-probe.invalid/` request is observed and
+  rejected before the app loads;
+- serves fixtures only: source-free Light/Dark styles at the default
+  OpenFreeMap style URLs (distinct names and background colors), empty glyph
+  responses, two ADSB.fi-shaped aircraft at the requested point (the first
+  moves by 0.012 degrees between the first two polls), and empty Digitraffic
+  REST responses. The configured Digitraffic MQTT URL is replaced in-page by a
+  minimal MQTT 3.1.1 fixture broker; every other non-loopback WebSocket throws.
+  Any other request, including other `/api/` paths, terrain/bathymetry tiles,
+  and providers such as Photon, is failed and reported by host.
+
+The flow waits on lifecycle conditions (fixture style name, polls, MQTT
+subscribe, selection, held style requests) rather than fixed sleeps. It
+native-clicks aircraft `abc5a1`, waits for its second observed poll and the
+resulting trail, opens **Settings**, records the baseline, then toggles DARK and
+LIGHT. Each new style response is held until the smoke has observed the
+pending request and the unchanged previous style, then released. It asserts:
+
+- exactly one canvas, and the same MapLibre map, canvas, and container;
+- deep-equal camera center, zoom, bearing, and pitch;
+- all traffic layers reinstalled with the same selected aircraft, aircraft
+  features, and trail data, and the matching fixture background;
+- no theme-triggered aircraft or marine REST request, one MQTT socket, one
+  CONNECT, no close or reconnect (a reload window that could overlap a
+  scheduled 20-second aircraft poll fails as inconclusive);
+- after reload, native clicks select the other aircraft and then the original,
+  proving rendered pickability;
+- no refused WebSocket, page exception, interception error, or escaped
+  non-browser-service request.
+
+Chrome's own connections to `accounts.google.com`, `www.google.com`, and
+`www.gstatic.com` reach the refusing sink despite disabled background
+networking; only these observed exact hosts are counted as refused, while any
+other host reaching the sink fails the run. A request aborted by the page before
+its interception verdict is reported as canceled. The Vite server, Chrome, CDP
+socket, refusing sink, and temporary profile are removed on success, failure,
+SIGINT/SIGTERM, or the 150-second total deadline. Output ends with `PASS` and a
+JSON evidence block, or `FAIL` with partial evidence and exit code `1`.
+
+Measured on macOS with Node v24.13.1 and Chrome 158.0.8127.37 (ANGLE Metal,
+Apple M4): `PASS` with the interception probe blocked, 13 traffic layers
+reinstalled after each toggle, a 334 ms reload window, styles
+`light -> dark -> light`, 2 aircraft and 2 marine REST requests (all before the
+toggles), MQTT `created 1, open 1, closed 0, connects 1, subscribes 1`, a
+two-point trail, post-reload picks `aircraft:abc5a2 -> aircraft:abc5a1`,
+blocked requests to `tiles.emodnet-bathymetry.eu` (282), `s3.amazonaws.com`
+(2), `rata.digitraffic.fi` (2), and one non-fixture local `/api/` path, and 12
+refused Chrome service connections (`www.google.com` 7, `accounts.google.com`
+4, `www.gstatic.com` 1). No temporary profile or Chrome process remained.
+
+Limitations: the fixture styles have no vector sources, so this proves neither
+actual OpenFreeMap vector tiles nor cartographic rendering; keep the
+screenshot comparison in the browser smoke test. It makes no ADSB.fi,
+Digitraffic, Photon, or other provider request and proves no production
+provider, Worker, or deployment behavior. A local hardware or software WebGL
+pass is not a production, mobile, touch, or physical-device acceptance gate.
 
 ## Production deployment validation
 
