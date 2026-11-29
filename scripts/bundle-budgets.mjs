@@ -8,6 +8,7 @@ import {
 
 export const BUNDLE_BUDGETS = {
   entry: { gzip: 545 * 1024, brotli: 440 * 1024 },
+  initialJs: { gzip: 556 * 1024, brotli: 450 * 1024 },
   vesselFlags: { gzip: 60 * 1024 },
   orbitalUi: { gzip: 12 * 1024 },
   airportDetails: { gzip: 8 * 1024 },
@@ -49,6 +50,28 @@ const namedAsset = (assetNames, prefix, extension = '.js') => {
   return matches[0]
 }
 
+const initialJavaScriptAssetNames = (indexHtml, entryAsset) => {
+  const assets = new Set([entryAsset])
+  for (const [tag, kind] of indexHtml.matchAll(/<(script|link)\b[^>]*>/gi)) {
+    const tagKind = kind.toLowerCase()
+    if (
+      tagKind === 'link' &&
+      !/\brel=["']modulepreload["']/i.test(tag)
+    ) {
+      continue
+    }
+    const attribute = tagKind === 'script' ? 'src' : 'href'
+    const url = tag.match(
+      new RegExp(`\\b${attribute}\\s*=\\s*["']([^"']+)["']`, 'i'),
+    )?.[1]
+    const assetName = url?.match(
+      /^\/assets\/([^/?#]+\.js)(?:[?#].*)?$/,
+    )?.[1]
+    if (assetName) assets.add(assetName)
+  }
+  return [...assets]
+}
+
 export const checkBundleBudgets = async (distDirectory) => {
   const indexHtml = await readFile(join(distDirectory, 'index.html'), 'utf8')
   const entryMatch = indexHtml.match(
@@ -78,6 +101,25 @@ export const checkBundleBudgets = async (distDirectory) => {
     )
     assertBudget(label, sizes, BUNDLE_BUDGETS[label])
     report[label] = { assetName, ...sizes }
+  }
+
+  const initialJsAssetNames = initialJavaScriptAssetNames(
+    indexHtml,
+    entryMatch[1],
+  )
+  const initialJsSizes = { raw: 0, gzip: 0, brotli: 0 }
+  for (const assetName of initialJsAssetNames) {
+    const sizes = compressedSize(
+      await readFile(join(assetDirectory, assetName)),
+    )
+    for (const encoding of Object.keys(initialJsSizes)) {
+      initialJsSizes[encoding] += sizes[encoding]
+    }
+  }
+  assertBudget('initialJs', initialJsSizes, BUNDLE_BUDGETS.initialJs)
+  report.initialJs = {
+    assetNames: initialJsAssetNames,
+    ...initialJsSizes,
   }
 
   return report
