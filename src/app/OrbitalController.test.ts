@@ -1037,12 +1037,16 @@ describe('OrbitalController', () => {
     const latestPrediction = predictions[2]
     if (latestPrediction?.type !== 'prediction') throw Error('Expected latest prediction request')
     expect(latestPrediction.requestId).not.toBe(firstPrediction.requestId)
+    const supersededPrediction = queuedPredictions[1]
+    expect(supersededPrediction).toBeDefined()
+    expect(supersededPrediction?.type).toBe('prediction')
+    if (supersededPrediction?.type !== 'prediction') throw Error('Expected superseded prediction request')
     const pendingState = states.at(-1)
     const pendingStateCount = states.length
     worker.emit({
       type: 'prediction',
-      catalogRevision: firstPrediction.catalogRevision,
-      requestId: firstPrediction.requestId,
+      catalogRevision: supersededPrediction.catalogRevision,
+      requestId: supersededPrediction.requestId,
       prediction: {
         mode: 'world',
         results: [],
