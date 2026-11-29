@@ -433,7 +433,7 @@ const startVite = async (cacheDir) => {
   return { server, origin: `http://127.0.0.1:${address.port}` }
 }
 
-const startChrome = async (chromePath, profileDir, sinkPort) => {
+const startChrome = async (chromePath, profileDir, sinkPort, onSpawn) => {
   const child = spawn(chromePath, [
     '--headless=new',
     '--remote-debugging-port=0',
@@ -461,6 +461,8 @@ const startChrome = async (chromePath, profileDir, sinkPort) => {
     'about:blank',
   ], { stdio: ['ignore', 'ignore', 'pipe'] })
   const exited = new Promise((resolve) => child.once('exit', resolve))
+  const runningChrome = { child, exited }
+  onSpawn(runningChrome)
   let browserUrl
   try {
     browserUrl = await withTimeout(new Promise((resolve, reject) => {
@@ -474,11 +476,11 @@ const startChrome = async (chromePath, profileDir, sinkPort) => {
       child.once('error', reject)
     }), WAIT_MS, 'Chrome DevTools endpoint')
   } catch (error) {
-    await stopChrome({ child, exited })
+    await stopChrome(runningChrome)
     throw error
   }
   child.stderr.resume()
-  return { child, exited, endpoint: `http://${new URL(browserUrl).host}` }
+  return { ...runningChrome, endpoint: `http://${new URL(browserUrl).host}` }
 }
 
 const stopChrome = async (chrome) => {
@@ -567,13 +569,19 @@ const run = async () => {
   let sink
   let vite
   let chrome
+  let startingChrome
   let cdp
-  const cleanup = async () => {
-    await cdp?.close().catch(() => undefined)
-    await stopChrome(chrome)
-    await vite?.server.close().catch(() => undefined)
-    await sink?.close().catch(() => undefined)
-    await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  let cleanupPromise
+  const cleanup = () => {
+    if (cleanupPromise) return cleanupPromise
+    cleanupPromise = (async () => {
+      await cdp?.close().catch(() => undefined)
+      await stopChrome(chrome ?? startingChrome)
+      await vite?.server.close().catch(() => undefined)
+      await sink?.close().catch(() => undefined)
+      await rm(workDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+    })()
+    return cleanupPromise
   }
   const interrupt = (reason, code = 130) => {
     console.error(`[style-reload-smoke] FAIL: interrupted by ${reason}`)
@@ -587,7 +595,12 @@ const run = async () => {
     const chromePath = await findChrome()
     sink = await startEgressSink()
     vite = await startVite(workDir)
-    chrome = await startChrome(chromePath, path.join(workDir, 'profile'), sink.port)
+    chrome = await startChrome(
+      chromePath,
+      path.join(workDir, 'profile'),
+      sink.port,
+      (started) => { startingChrome = started },
+    )
     const version = await (await fetch(`${chrome.endpoint}/json/version`)).json()
     evidence.browser = version.Browser
     evidence.appOrigin = vite.origin
