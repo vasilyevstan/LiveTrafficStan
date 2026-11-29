@@ -1728,8 +1728,12 @@ headers are accepted, so differential feeds cannot masquerade as complete
 snapshots. Elron uses `worker/elronMapFeed.ts` on the JSON behind Elron's
 public train map with 60 s reuse and a JSON-only Content-Type allowlist. Its
 stable identity is service date plus train number; Tallinn wall-clock
-position and schedule times become UTC in the Worker. TrackStan loads no
-schedule and collects no rider GPS.
+position and schedule times become UTC in the Worker only after a full
+calendar round-trip and a unique Tallinn local-time mapping. Invalid
+observations drop the train row; unusable optional schedule times are omitted.
+Spring-forward gaps and ambiguous fall-back times fail closed because the
+feed supplies no disambiguator. TrackStan loads no schedule and collects no
+rider GPS.
 
 The map uses one persistent `traffic-trains` GeoJSON source with flat
 markers, labels and a selection ring. From zoom 9 a train with a finite

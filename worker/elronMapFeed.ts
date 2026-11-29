@@ -39,11 +39,17 @@ const zoneOffsetMs = (instant: number) => {
   return wall - Math.floor(instant / 1_000) * 1_000
 }
 
-/** Converts a Tallinn wall-clock time to UTC, settling DST boundaries in two passes. */
+/** Accepts only Tallinn wall-clock times with exactly one round-tripping UTC instant. */
 export const tallinnWallClockToUtc = (wall: number) => {
-  const first = wall - zoneOffsetMs(wall)
-  const second = wall - zoneOffsetMs(first)
-  return second
+  // Sample both sides of Tallinn's DST transition; the feed has no disambiguator.
+  const offsets = new Set([
+    zoneOffsetMs(wall - DAY_MS),
+    zoneOffsetMs(wall),
+    zoneOffsetMs(wall + DAY_MS),
+  ])
+  const candidates = [...offsets].map((offset) => wall - offset)
+    .filter((instant) => instant + zoneOffsetMs(instant) === wall)
+  return candidates.length === 1 ? candidates[0] : undefined
 }
 
 const text = (value: unknown) => {
@@ -88,9 +94,14 @@ const decodeTrain = (record: unknown): ElronProxyVehicle | undefined => {
   const [year, month, day, hour, minute, second] = observed.slice(1).map(Number) as
     [number, number, number, number, number, number]
   const observedWall = Date.UTC(year, month - 1, day, hour, minute, second)
-  if (new Date(observedWall).getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) {
+  const calendar = new Date(observedWall)
+  if (calendar.getUTCFullYear() !== year || calendar.getUTCMonth() !== month - 1 ||
+    calendar.getUTCDate() !== day || calendar.getUTCHours() !== hour ||
+    calendar.getUTCMinutes() !== minute || calendar.getUTCSeconds() !== second) {
     return undefined
   }
+  const observedAt = tallinnWallClockToUtc(observedWall)
+  if (observedAt === undefined) return undefined
   const observedDay = Date.UTC(year, month - 1, day)
   const start = clockMinutes(train.reisi_algus_aeg)
   const end = clockMinutes(train.reisi_lopp_aeg)
@@ -101,6 +112,8 @@ const decodeTrain = (record: unknown): ElronProxyVehicle | undefined => {
   const arrivalWall = end !== undefined
     ? serviceDay + end * 60_000 + (start !== undefined && end < start ? DAY_MS : 0)
     : undefined
+  const departureAt = departureWall !== undefined ? tallinnWallClockToUtc(departureWall) : undefined
+  const arrivalAt = arrivalWall !== undefined ? tallinnWallClockToUtc(arrivalWall) : undefined
   const speed = decimal(train.kiirus)
   const bearing = decimal(train.rongi_suund)
   const delay = decimal(train.erinevus_plaanist)
@@ -118,11 +131,11 @@ const decodeTrain = (record: unknown): ElronProxyVehicle | undefined => {
     ...(delay !== undefined && Number.isInteger(delay) && Math.abs(delay) <= 720
       ? { delayMinutes: delay } : {}),
     ...(lastStop ? { lastStop } : {}),
-    ...(departureWall !== undefined
-      ? { scheduledDepartureAt: new Date(tallinnWallClockToUtc(departureWall)).toISOString() } : {}),
-    ...(arrivalWall !== undefined
-      ? { scheduledArrivalAt: new Date(tallinnWallClockToUtc(arrivalWall)).toISOString() } : {}),
-    observedAt: new Date(tallinnWallClockToUtc(observedWall)).toISOString(),
+    ...(departureAt !== undefined
+      ? { scheduledDepartureAt: new Date(departureAt).toISOString() } : {}),
+    ...(arrivalAt !== undefined
+      ? { scheduledArrivalAt: new Date(arrivalAt).toISOString() } : {}),
+    observedAt: new Date(observedAt).toISOString(),
   }
 }
 
