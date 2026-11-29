@@ -1763,6 +1763,16 @@ receipt in `X-LiveTrafficStan-Orbital-Refresh-Last-*` headers; no new public
 endpoint, provider acquisition, credential, general request logging or
 observability service is introduced.
 
+Optional status enrichment has one 500 ms best-effort deadline covering both
+the actor response and its bounded body, and follows the catalog request's
+abort signal. Rejected query, disabled-route and method responses (400/404/405)
+do not consult the actor. Valid catalog responses, conditional 304s and explicit
+operational-unavailable 503s retain diagnostics when available. Timeout, rejection
+or malformed status adds only `X-LiveTrafficStan-Orbital-Refresh-State: unavailable`;
+this means diagnostics are unavailable, not that a valid catalog is unavailable.
+Status enrichment never changes the catalog status, body, ETag, cache guidance,
+served/retrieved timestamps or expiry.
+
 `429` and readable `Retry-After` guidance on `5xx` extend the next-allowed
 time. Guidance is bounded to seven days; a longer value enters an
 operator-reviewed blocked state rather than creating an unsafe or

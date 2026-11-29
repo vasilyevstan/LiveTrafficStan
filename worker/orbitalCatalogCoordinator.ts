@@ -18,6 +18,7 @@ import {
 } from './starlinkCatalog.js'
 import { refreshSpaceTrackCatalog } from './spaceTrackRefresh.js'
 import { SPACE_TRACK_GP_INITIAL_NOT_BEFORE_MS } from '../src/providers/orbital/spaceTrackCatalogContract.ts'
+import { ORBITAL_REFRESH_STATUS_CONFIG } from '../src/config/orbitalRefreshStatusConfig.js'
 
 export const ORBITAL_COORDINATOR_PATH = '/refresh'
 export const ORBITAL_COORDINATOR_STATUS_PATH = '/status'
@@ -852,14 +853,15 @@ export class OrbitalCatalogCoordinator extends DurableObject<OrbitalCatalogEnvir
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
 
-const readScheduledOutcome = async (response: Response) => {
+const readScheduledOutcome = async (response: Response, signal?: AbortSignal) => {
   const mediaType = response.headers
     .get('Content-Type')
     ?.split(';', 1)[0]
     ?.trim()
     .toLowerCase()
   if (mediaType !== 'application/json' || !response.body) {
-    await response.body?.cancel().catch(() => undefined)
+    const canceled = response.body?.cancel().catch(() => undefined)
+    if (!signal) await canceled
     throw new Error('Orbital catalog refresh outcome was invalid')
   }
 
@@ -870,28 +872,43 @@ const readScheduledOutcome = async (response: Response) => {
       Number(contentLength) >
         ORBITAL_COORDINATOR_MAX_OUTCOME_BYTES)
   ) {
-    await response.body.cancel().catch(() => undefined)
+    const canceled = response.body.cancel().catch(() => undefined)
+    if (!signal) await canceled
     throw new Error('Orbital catalog refresh outcome was invalid')
   }
 
   const reader = response.body.getReader()
+  const abort = () => {
+    void reader.cancel(signal?.reason).catch(() => undefined)
+  }
+  signal?.addEventListener('abort', abort, { once: true })
   const chunks: Uint8Array[] = []
   let totalBytes = 0
   try {
+    if (signal?.aborted) {
+      abort()
+      throw signal.reason
+    }
     while (true) {
       const { done, value } = await reader.read()
+      if (signal?.aborted) throw signal.reason
       if (done) break
       if (!(value instanceof Uint8Array)) {
         throw new Error('Orbital catalog refresh outcome was invalid')
       }
       totalBytes += value.byteLength
       if (totalBytes > ORBITAL_COORDINATOR_MAX_OUTCOME_BYTES) {
-        await reader.cancel().catch(() => undefined)
+        const canceled = reader.cancel().catch(() => undefined)
+        if (!signal) await canceled
         throw new Error('Orbital catalog refresh outcome was invalid')
       }
       chunks.push(value)
     }
+  } catch (error) {
+    if (signal && !signal.aborted) abort()
+    throw error
   } finally {
+    signal?.removeEventListener('abort', abort)
     try {
       reader.releaseLock()
     } catch {
@@ -929,21 +946,42 @@ export const withOrbitalRefreshStatus = async (
 ) => {
   if (
     request.method !== 'GET' ||
+    [400, 404, 405].includes(response.status) ||
     environment.ORBITAL_CATALOG_ENABLED !== 'true' ||
     !environment.ORBITAL_CATALOG_COORDINATOR
   ) return response
 
   const headers = new Headers(response.headers)
   const namespace = environment.ORBITAL_CATALOG_COORDINATOR
-  try {
+  const controller = new AbortController()
+  const abort = () => controller.abort(request.signal.reason)
+  let rejectStatus: () => void = () => undefined
+  const canceled = new Promise<never>((_resolve, reject) => {
+    rejectStatus = () => reject(controller.signal.reason)
+    controller.signal.addEventListener('abort', rejectStatus, { once: true })
+  })
+  request.signal.addEventListener('abort', abort, { once: true })
+  const timeout = setTimeout(() => {
+    controller.abort(new Error('Coordinator status timed out'))
+  }, ORBITAL_REFRESH_STATUS_CONFIG.timeoutMs)
+  const readStatus = async () => {
+    if (controller.signal.aborted) throw controller.signal.reason
     const statusResponse = await namespace.get(
       namespace.idFromName(ORBITAL_COORDINATOR_OBJECT_NAME),
     ).fetch(new Request(
       `https://orbital-catalog.internal${ORBITAL_COORDINATOR_STATUS_PATH}`,
-      { method: 'GET', signal: request.signal },
+      { method: 'GET', signal: controller.signal },
     ))
-    if (!statusResponse.ok) throw new Error('Coordinator status unavailable')
-    const status = await readScheduledOutcome(statusResponse)
+    if (controller.signal.aborted || !statusResponse.ok) {
+      void statusResponse.body?.cancel().catch(() => undefined)
+      throw new Error('Coordinator status unavailable')
+    }
+    return readScheduledOutcome(statusResponse, controller.signal)
+  }
+  try {
+    if (request.signal.aborted) abort()
+    const status = await Promise.race([readStatus(), canceled])
+    const diagnostics = new Headers()
     if (
       status.kind !== 'status' ||
       typeof status.phase !== 'string' ||
@@ -969,21 +1007,21 @@ export const withOrbitalRefreshStatus = async (
       if (!isSafeInteger(value)) throw new Error('Coordinator status invalid')
       values.push([label, value])
     }
-    headers.set('X-LiveTrafficStan-Orbital-Refresh-State', status.phase)
+    diagnostics.set('X-LiveTrafficStan-Orbital-Refresh-State', status.phase)
     if (status.recoveryPhase !== undefined) {
       if (typeof status.recoveryPhase !== 'string' || !recoveryPhases.has(status.recoveryPhase)) {
         throw new Error('Coordinator recovery status invalid')
       }
-      headers.set('X-LiveTrafficStan-Orbital-Refresh-Recovery-State', status.recoveryPhase)
+      diagnostics.set('X-LiveTrafficStan-Orbital-Refresh-Recovery-State', status.recoveryPhase)
     }
     if (status.failureSource !== undefined && status.failureSource !== null) {
       if (typeof status.failureSource !== 'string' || !upstreamSources.has(status.failureSource)) {
         throw new Error('Coordinator failure source invalid')
       }
-      headers.set('X-LiveTrafficStan-Orbital-Refresh-Last-Failure-Source', status.failureSource)
+      diagnostics.set('X-LiveTrafficStan-Orbital-Refresh-Last-Failure-Source', status.failureSource)
     }
     for (const [label, value] of values) {
-      headers.set(`X-LiveTrafficStan-Orbital-Refresh-${label}`, String(value))
+      diagnostics.set(`X-LiveTrafficStan-Orbital-Refresh-${label}`, String(value))
     }
     if (status.lastOutcome !== undefined) {
       validateLastOutcome(status.lastOutcome)
@@ -1006,13 +1044,19 @@ export const withOrbitalRefreshStatus = async (
       for (const [field, label] of outcomeLabels) {
         const value = status.lastOutcome[field]
         if (value !== undefined) {
-          headers.set(`X-LiveTrafficStan-Orbital-Refresh-${label}`, String(value))
+          diagnostics.set(`X-LiveTrafficStan-Orbital-Refresh-${label}`, String(value))
         }
       }
     }
+    diagnostics.forEach((value, name) => headers.set(name, value))
   } catch {
+    controller.abort()
     headers.set('X-LiveTrafficStan-Orbital-Refresh-State', 'unavailable')
     console.warn('Orbital refresh status read unavailable')
+  } finally {
+    clearTimeout(timeout)
+    request.signal.removeEventListener('abort', abort)
+    controller.signal.removeEventListener('abort', rejectStatus)
   }
   return new Response(response.body, {
     status: response.status,

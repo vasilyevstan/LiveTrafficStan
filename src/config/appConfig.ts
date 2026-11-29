@@ -27,6 +27,7 @@ export { VESSEL_PHOTO_CONFIG } from './vesselPhotoConfig'
 export { AIRPORT_BOARD_CONFIG } from './airportBoardConfig'
 export { DISCOVERY_CONFIG } from './discoveryConfig'
 export { OBJECT_SHARE_CONFIG } from './objectShareConfig'
+export { ORBITAL_REFRESH_STATUS_CONFIG } from './orbitalRefreshStatusConfig.js'
 
 export const LOCAL_MAP_TOOLS_CONFIG = {
   maximumPitchDegrees: 0.5,
