@@ -30,12 +30,33 @@ const runResolver = (deployments, expectedVersionId) => {
   }
 }
 
+const runBootstrapResolver = (deployments) => {
+  const directory = mkdtempSync(join(tmpdir(), 'lts-active-version-'))
+  const input = join(directory, 'deployments.json')
+  writeFileSync(input, JSON.stringify(deployments))
+  try {
+    return execFileSync(
+      process.execPath,
+      [script, input, '--allow-empty'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] },
+    ).trim()
+  } finally {
+    rmSync(directory, { recursive: true })
+  }
+}
+
 const deployment = (versionId, createdOn, percentage = 100) => ({
   created_on: createdOn,
   versions: [{ version_id: versionId, percentage }],
 })
 
 describe('active Cloudflare Worker version', () => {
+  it('identifies an empty deployment list as bootstrap only when explicitly allowed', () => {
+    expect(runBootstrapResolver([])).toBe('none - bootstrap')
+    expect(() => runResolver([])).toThrow()
+    expect(() => runBootstrapResolver({})).toThrow()
+  })
+
   it('resolves the newest fully active version in either deployment-list order', () => {
     expect(
       runResolver(

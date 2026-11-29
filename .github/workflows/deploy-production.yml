@@ -15,11 +15,14 @@ on:
         options:
           - application
           - pwa-retirement
+      prior_known_good_version_id:
+        description: Exact Cloudflare version ID from the last successful production smoke; use "none - bootstrap" only before the first deployment
+        required: true
+        type: string
       aircraft_photo_enabled:
         description: Enable direct Planespotters aircraft photos in the client
         required: true
-        default: false
-        type: boolean
+        type: string
       aircraft_delivery:
         description: Aircraft delivery path used by the browser
         required: true
@@ -30,36 +33,27 @@ on:
       flight_route_enabled:
         description: Enable direct ADSB.lol plausible-route lookup
         required: true
-        default: true
-        type: boolean
+        type: string
       orbital_catalog_enabled:
         description: Enable the scheduled orbital catalog
         required: true
-        default: false
-        type: boolean
+        type: string
       starlink_catalog_enabled:
         description: Enable the scheduled Starlink sample
         required: true
-        default: false
-        type: boolean
+        type: string
       orbital_source:
         description: Orbital acquisition provider; no automatic source fallback
         required: true
-        default: space-track
-        type: choice
-        options:
-          - celestrak
-          - space-track
+        type: string
       marine_supplement_enabled:
         description: Enable AISStream and Open Waters alongside Digitraffic
         required: true
-        default: false
-        type: boolean
+        type: string
       airport_boards_enabled:
         description: Enable bounded on-demand AeroDataBox airport boards
         required: true
-        default: false
-        type: boolean
+        type: string
 
 permissions:
   actions: read
@@ -85,11 +79,19 @@ jobs:
       OBJECT_SHARES_DATABASE_ID: ${{ vars.OBJECT_SHARES_DATABASE_ID }}
 
     steps:
-      - name: Validate deployment request
+      - name: Validate explicit production profile
+        id: production-profile
         env:
           EXPECTED_SHA: ${{ inputs.sha }}
+          AIRCRAFT_DELIVERY: ${{ inputs.aircraft_delivery }}
+          AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
+          FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
           ORBITAL_ENABLED: ${{ inputs.orbital_catalog_enabled }}
           STARLINK_ENABLED: ${{ inputs.starlink_catalog_enabled }}
+          ORBITAL_SOURCE: ${{ inputs.orbital_source }}
+          MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
+          AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          PRIOR_KNOWN_GOOD_VERSION_ID: ${{ inputs.prior_known_good_version_id }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "Production deployments must use the main workflow." >&2
@@ -97,6 +99,31 @@ jobs:
           fi
           if [[ ! "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]; then
             echo "The deployment SHA must be 40 lowercase hex characters." >&2
+            exit 1
+          fi
+          for value in \
+            "$AIRCRAFT_PHOTO_ENABLED" \
+            "$FLIGHT_ROUTE_ENABLED" \
+            "$ORBITAL_ENABLED" \
+            "$STARLINK_ENABLED" \
+            "$MARINE_ENABLED" \
+            "$AIRPORT_BOARDS_ENABLED"; do
+            if [[ "$value" != "true" && "$value" != "false" ]]; then
+              echo "Every production feature override must be explicitly true or false." >&2
+              exit 1
+            fi
+          done
+          if [[ "$ORBITAL_SOURCE" != "celestrak" && "$ORBITAL_SOURCE" != "space-track" ]]; then
+            echo "The orbital source must be explicitly set to celestrak or space-track." >&2
+            exit 1
+          fi
+          if [[ "$AIRCRAFT_DELIVERY" != "oci-private-relay" ]]; then
+            echo "Production deployments support only oci-private-relay aircraft delivery." >&2
+            exit 1
+          fi
+          if [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" != "none - bootstrap" &&
+            ! "$PRIOR_KNOWN_GOOD_VERSION_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]; then
+            echo "Provide the recorded prior known-good Cloudflare version ID, or none - bootstrap before the first deployment." >&2
             exit 1
           fi
           if [[ "$STARLINK_ENABLED" == "true" && "$ORBITAL_ENABLED" != "true" ]]; then
@@ -107,6 +134,17 @@ jobs:
           if [[ "$OBJECT_SHARING_ENABLED" == true ]]; then
             [[ "$OBJECT_SHARES_DATABASE_ID" =~ ^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$ ]]
           fi
+          {
+            echo "aircraft_delivery=$AIRCRAFT_DELIVERY"
+            echo "aircraft_photo_enabled=$AIRCRAFT_PHOTO_ENABLED"
+            echo "flight_route_enabled=$FLIGHT_ROUTE_ENABLED"
+            echo "orbital_catalog_enabled=$ORBITAL_ENABLED"
+            echo "starlink_catalog_enabled=$STARLINK_ENABLED"
+            echo "orbital_source=$ORBITAL_SOURCE"
+            echo "marine_supplement_enabled=$MARINE_ENABLED"
+            echo "airport_boards_enabled=$AIRPORT_BOARDS_ENABLED"
+            echo "prior_known_good_version_id=$PRIOR_KNOWN_GOOD_VERSION_ID"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Check out exact source
         uses: actions/checkout@v6
@@ -203,8 +241,58 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      - name: Capture prior active and known-good production state
+        id: prior-production
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          PRIOR_KNOWN_GOOD_VERSION_ID: ${{ steps.production-profile.outputs.prior_known_good_version_id }}
+        run: |
+          npx wrangler deployments list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/prior-deployments.json"
+          prior_active_version_id="$(
+            node scripts/resolve-active-worker-version.mjs \
+              "$RUNNER_TEMP/prior-deployments.json" \
+              --allow-empty
+          )"
+          if [[ "$prior_active_version_id" == "none - bootstrap" ]]; then
+            if [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" != "none - bootstrap" ]]; then
+              echo "A known-good version was supplied but Cloudflare has no active deployment." >&2
+              exit 1
+            fi
+            {
+              echo "prior_active_version_id=none - bootstrap"
+              echo "prior_known_good_version_id=none - bootstrap"
+            } >> "$GITHUB_OUTPUT"
+            {
+              echo "### Prior production state"
+              echo
+              echo "- Prior active Cloudflare version: \`none - bootstrap\`"
+              echo "- Prior known-good Cloudflare version: \`none - bootstrap\`"
+              echo "- Prior active Cron triggers: \`none - bootstrap\`"
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" == "none - bootstrap" ]]; then
+            echo "An active Cloudflare deployment exists; provide its separately recorded prior known-good version ID." >&2
+            exit 1
+          fi
+          npx wrangler versions view "$prior_active_version_id" \
+            --name livetrafficstan --json \
+            > "$RUNNER_TEMP/prior-active-version.json"
+          npx wrangler versions view "$PRIOR_KNOWN_GOOD_VERSION_ID" \
+            --name livetrafficstan --json \
+            > "$RUNNER_TEMP/prior-known-good-version.json"
+          node scripts/record-prior-worker-state.mjs \
+            "$prior_active_version_id" \
+            "$PRIOR_KNOWN_GOOD_VERSION_ID" \
+            "$RUNNER_TEMP/prior-active-version.json" \
+            "$RUNNER_TEMP/prior-known-good-version.json" \
+            "$GITHUB_OUTPUT" \
+            "$GITHUB_STEP_SUMMARY"
+
       - name: Check Starlink catalog
-        if: inputs.starlink_catalog_enabled
+        if: steps.production-profile.outputs.starlink_catalog_enabled == 'true'
         run: npm run check:starlink-catalog -- --require-bootstrap
 
       - name: Capture release build timestamp
@@ -217,10 +305,10 @@ jobs:
         env:
           VITE_RELEASE_SHA: ${{ inputs.sha }}
           VITE_AIRCRAFT_ENDPOINT: /api/aircraft
-          VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
-          VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
-          VITE_MARINE_SUPPLEMENT_ENABLED: ${{ inputs.marine_supplement_enabled }}
-          VITE_AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_AIRCRAFT_PHOTO_ENABLED: ${{ steps.production-profile.outputs.aircraft_photo_enabled }}
+          VITE_FLIGHT_ROUTE_ENABLED: ${{ steps.production-profile.outputs.flight_route_enabled }}
+          VITE_MARINE_SUPPLEMENT_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}
+          VITE_AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}
           VITE_OBJECT_SHARING_ENABLED: ${{ env.OBJECT_SHARING_ENABLED }}
           VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
         run: npm run build
@@ -230,10 +318,10 @@ jobs:
         env:
           VITE_RELEASE_SHA: ${{ inputs.sha }}
           VITE_AIRCRAFT_ENDPOINT: /api/aircraft
-          VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
-          VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
-          VITE_MARINE_SUPPLEMENT_ENABLED: ${{ inputs.marine_supplement_enabled }}
-          VITE_AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_AIRCRAFT_PHOTO_ENABLED: ${{ steps.production-profile.outputs.aircraft_photo_enabled }}
+          VITE_FLIGHT_ROUTE_ENABLED: ${{ steps.production-profile.outputs.flight_route_enabled }}
+          VITE_MARINE_SUPPLEMENT_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}
+          VITE_AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}
           VITE_OBJECT_SHARING_ENABLED: ${{ env.OBJECT_SHARING_ENABLED }}
           VITE_RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
         run: npm run build:pwa-retire
@@ -249,7 +337,7 @@ jobs:
 
       - name: Resolve orbital KV namespace
         id: orbital-kv
-        if: inputs.orbital_catalog_enabled
+        if: steps.production-profile.outputs.orbital_catalog_enabled == 'true'
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -258,11 +346,11 @@ jobs:
       - name: Prepare exact Wrangler configuration
         env:
           NAMESPACE_ID: ${{ steps.orbital-kv.outputs.namespace-id }}
-          ORBITAL_ENABLED: ${{ inputs.orbital_catalog_enabled }}
-          STARLINK_ENABLED: ${{ inputs.starlink_catalog_enabled }}
-          ORBITAL_SOURCE: ${{ inputs.orbital_source }}
-          MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
-          AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          ORBITAL_ENABLED: ${{ steps.production-profile.outputs.orbital_catalog_enabled }}
+          STARLINK_ENABLED: ${{ steps.production-profile.outputs.starlink_catalog_enabled }}
+          ORBITAL_SOURCE: ${{ steps.production-profile.outputs.orbital_source }}
+          MARINE_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}
+          AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}
         run: |
           if [[ "$ORBITAL_ENABLED" == "true" ]]; then
             node scripts/prepare-wrangler-config.mjs \
@@ -291,12 +379,12 @@ jobs:
 
       - name: Check exact production Worker configuration
         env:
-          AIRCRAFT_DELIVERY: ${{ inputs.aircraft_delivery }}
-          ORBITAL_ENABLED: ${{ inputs.orbital_catalog_enabled }}
+          AIRCRAFT_DELIVERY: ${{ steps.production-profile.outputs.aircraft_delivery }}
+          ORBITAL_ENABLED: ${{ steps.production-profile.outputs.orbital_catalog_enabled }}
           RELEASE_SHA: ${{ inputs.sha }}
-          STARLINK_ENABLED: ${{ inputs.starlink_catalog_enabled }}
-          MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
-          AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          STARLINK_ENABLED: ${{ steps.production-profile.outputs.starlink_catalog_enabled }}
+          MARINE_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}
+          AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}
           INDEX_SHA256: ${{ steps.release-assets.outputs.index-sha256 }}
           SERVICE_WORKER_SHA256: ${{ steps.release-assets.outputs.sw-sha256 }}
           RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
@@ -316,18 +404,18 @@ jobs:
           --outdir "$RUNNER_TEMP/worker-dry-run"
 
       - name: Prepare production secrets file
-        if: inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled || (inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track')
+        if: steps.production-profile.outputs.aircraft_delivery == 'oci-private-relay' || steps.production-profile.outputs.marine_supplement_enabled == 'true' || steps.production-profile.outputs.airport_boards_enabled == 'true' || (steps.production-profile.outputs.orbital_catalog_enabled == 'true' && steps.production-profile.outputs.orbital_source == 'space-track')
         env:
-          AIRCRAFT_DELIVERY: ${{ inputs.aircraft_delivery }}
+          AIRCRAFT_DELIVERY: ${{ steps.production-profile.outputs.aircraft_delivery }}
           AIRCRAFT_RELAY_AUTH_TOKEN: ${{ secrets.AIRCRAFT_RELAY_AUTH_TOKEN }}
-          ORBITAL_ENABLED: ${{ inputs.orbital_catalog_enabled }}
-          ORBITAL_SOURCE: ${{ inputs.orbital_source }}
-          SPACE_TRACK_USERNAME: ${{ inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track' && secrets.SPACE_TRACK_USERNAME || '' }}
-          SPACE_TRACK_PASSWORD: ${{ inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track' && secrets.SPACE_TRACK_PASSWORD || '' }}
-          MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
+          ORBITAL_ENABLED: ${{ steps.production-profile.outputs.orbital_catalog_enabled }}
+          ORBITAL_SOURCE: ${{ steps.production-profile.outputs.orbital_source }}
+          SPACE_TRACK_USERNAME: ${{ steps.production-profile.outputs.orbital_catalog_enabled == 'true' && steps.production-profile.outputs.orbital_source == 'space-track' && secrets.SPACE_TRACK_USERNAME || '' }}
+          SPACE_TRACK_PASSWORD: ${{ steps.production-profile.outputs.orbital_catalog_enabled == 'true' && steps.production-profile.outputs.orbital_source == 'space-track' && secrets.SPACE_TRACK_PASSWORD || '' }}
+          MARINE_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}
           AISSTREAM_API_KEY: ${{ secrets.AISSTREAM_API_KEY }}
           OPENWATERS_AIS_TOKEN: ${{ secrets.OPENWATERS_AIS_TOKEN }}
-          AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}
           AERODATABOX_RAPIDAPI_KEY: ${{ secrets.AERODATABOX_RAPIDAPI_KEY }}
           SECRETS_FILE: ${{ runner.temp }}/wrangler-production-secrets.json
         run: |
@@ -350,15 +438,15 @@ jobs:
             deploy
             --config ${{ runner.temp }}/wrangler-production.jsonc
             --var RELEASE_SHA:${{ inputs.sha }}
-            --var AIRCRAFT_DELIVERY:${{ inputs.aircraft_delivery }}
-            --var ORBITAL_CATALOG_ENABLED:${{ inputs.orbital_catalog_enabled }}
-            --var STARLINK_CATALOG_ENABLED:${{ inputs.starlink_catalog_enabled }}
-            --var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}
-            --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
+            --var AIRCRAFT_DELIVERY:${{ steps.production-profile.outputs.aircraft_delivery }}
+            --var ORBITAL_CATALOG_ENABLED:${{ steps.production-profile.outputs.orbital_catalog_enabled }}
+            --var STARLINK_CATALOG_ENABLED:${{ steps.production-profile.outputs.starlink_catalog_enabled }}
+            --var MARINE_SUPPLEMENT_ENABLED:${{ steps.production-profile.outputs.marine_supplement_enabled }}
+            --var AIRPORT_BOARDS_ENABLED:${{ steps.production-profile.outputs.airport_boards_enabled }}
             --var RELEASE_INDEX_SHA256:${{ steps.release-assets.outputs.index-sha256 }}
             --var RELEASE_SW_SHA256:${{ steps.release-assets.outputs.sw-sha256 }}
             --var RELEASE_TIMESTAMP:${{ steps.release-metadata.outputs.release-timestamp }}
-            ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled || (inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track')) && format('--secrets-file {0}/wrangler-production-secrets.json', runner.temp) || '' }}
+            ${{ (steps.production-profile.outputs.aircraft_delivery == 'oci-private-relay' || steps.production-profile.outputs.marine_supplement_enabled == 'true' || steps.production-profile.outputs.airport_boards_enabled == 'true' || (steps.production-profile.outputs.orbital_catalog_enabled == 'true' && steps.production-profile.outputs.orbital_source == 'space-track')) && format('--secrets-file {0}/wrangler-production-secrets.json', runner.temp) || '' }}
             --tag copilot-${{ github.run_id }}-${{ github.run_attempt }}
             --message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} deploy to ${{ inputs.sha }}"
 
@@ -425,10 +513,10 @@ jobs:
           node scripts/smoke-production.mjs
           "https://trackstan.xyz"
           "${{ inputs.sha }}"
-          "${{ inputs.aircraft_delivery }}"
-          "${{ inputs.orbital_catalog_enabled }}"
-          "${{ inputs.starlink_catalog_enabled }}"
-          "${{ inputs.airport_boards_enabled }}"
+          "${{ steps.production-profile.outputs.aircraft_delivery }}"
+          "${{ steps.production-profile.outputs.orbital_catalog_enabled }}"
+          "${{ steps.production-profile.outputs.starlink_catalog_enabled }}"
+          "${{ steps.production-profile.outputs.airport_boards_enabled }}"
 
       - name: Record deployment
         if: always() && steps.deploy.outcome != 'skipped'
@@ -440,6 +528,8 @@ jobs:
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
           ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
+          PRIOR_ACTIVE_VERSION_ID: ${{ steps.prior-production.outputs.prior_active_version_id || 'unverified' }}
+          PRIOR_KNOWN_GOOD_VERSION_ID: ${{ steps.prior-production.outputs.prior_known_good_version_id || 'unverified' }}
           RELEASE_TIMESTAMP: ${{ steps.release-metadata.outputs.release-timestamp }}
           ASSET_IDENTITY: ${{ steps.smoke.outputs.static_asset_identity || 'unverified' }}
           INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || 'unavailable' }}
@@ -450,22 +540,25 @@ jobs:
             echo
             echo "- SHA: \`$RELEASE_SHA\`"
             echo "- Active Cloudflare version ID: \`$ACTIVE_VERSION_ID\`"
+            echo "- Prior active Cloudflare version ID: \`$PRIOR_ACTIVE_VERSION_ID\`"
+            echo "- Prior known-good Cloudflare version ID: \`$PRIOR_KNOWN_GOOD_VERSION_ID\`"
+            echo "- Production profile: explicit per-dispatch overrides"
             echo "- Deployment command: \`$DEPLOY_OUTCOME\`"
             echo "- Active release verified: \`$ACTIVE_RELEASE_VERIFIED\`"
             echo "- Release build timestamp: \`$RELEASE_TIMESTAMP\`"
             echo "- Artifact: \`${{ inputs.artifact }}\`"
-            echo "- Aircraft delivery: \`${{ inputs.aircraft_delivery }}\`"
-            echo "- Aircraft photos enabled: \`${{ inputs.aircraft_photo_enabled }}\`"
-            echo "- Flight route lookup enabled: \`${{ inputs.flight_route_enabled }}\`"
-            echo "- Orbital catalog enabled: \`${{ inputs.orbital_catalog_enabled }}\`"
-            echo "- Starlink catalog enabled: \`${{ inputs.starlink_catalog_enabled }}\`"
-            echo "- Orbital acquisition source: \`${{ inputs.orbital_source }}\`"
-            echo "- Marine supplement enabled: \`${{ inputs.marine_supplement_enabled }}\`"
-            echo "- Airport boards enabled: \`${{ inputs.airport_boards_enabled }}\`"
+            echo "- Aircraft delivery: \`${{ steps.production-profile.outputs.aircraft_delivery }}\`"
+            echo "- Aircraft photos enabled: \`${{ steps.production-profile.outputs.aircraft_photo_enabled }}\`"
+            echo "- Flight route lookup enabled: \`${{ steps.production-profile.outputs.flight_route_enabled }}\`"
+            echo "- Orbital catalog enabled: \`${{ steps.production-profile.outputs.orbital_catalog_enabled }}\`"
+            echo "- Starlink catalog enabled: \`${{ steps.production-profile.outputs.starlink_catalog_enabled }}\`"
+            echo "- Orbital acquisition source: \`${{ steps.production-profile.outputs.orbital_source }}\`"
+            echo "- Marine supplement enabled: \`${{ steps.production-profile.outputs.marine_supplement_enabled }}\`"
+            echo "- Airport boards enabled: \`${{ steps.production-profile.outputs.airport_boards_enabled }}\`"
             echo "- Object sharing enabled: \`$OBJECT_SHARING_ENABLED\`"
             echo "- Object shares database: \`${OBJECT_SHARES_DATABASE_ID:-none}\`"
             echo "- Orbital KV namespace: \`${{ steps.orbital-kv.outputs.namespace-id || 'none' }}\`"
-            echo "- Orbital coordinator enabled: \`${{ inputs.orbital_catalog_enabled }}\`"
+            echo "- Orbital coordinator enabled: \`${{ steps.production-profile.outputs.orbital_catalog_enabled }}\`"
             echo "- URL: $DEPLOYMENT_URL"
             echo "- Smoke: $SMOKE_RESULT (step $SMOKE_OUTCOME)"
             echo "- Static Asset byte identity: \`$ASSET_IDENTITY\`"
@@ -479,6 +572,7 @@ jobs:
           DEPLOY_OUTCOME: ${{ steps.deploy.outcome }}
           ACTIVE_RELEASE_VERIFIED: ${{ steps.active-version.outcome == 'success' && 'true' || 'false' }}
           ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
+          PRIOR_KNOWN_GOOD_VERSION_ID: ${{ steps.prior-production.outputs.prior_known_good_version_id || 'unverified' }}
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
         run: |
           if [[ "$ACTIVE_RELEASE_VERIFIED" != "true" ]]; then
@@ -489,6 +583,8 @@ jobs:
             echo "::error::Publication completed; METAR unavailable (HTTP 504). All other smoke checks passed, but METAR success is unverified. No release regression demonstrated; investigate METAR availability before assuming rollback is needed."
           elif [[ "$SMOKE_RESULT" == "passed" ]]; then
             echo "::error::Publication and smoke passed, but a separate deployment step failed. Inspect the failed step; the smoke does not indicate a release regression."
+          elif [[ "$PRIOR_KNOWN_GOOD_VERSION_ID" == "none - bootstrap" ]]; then
+            echo "::error::Publication completed but smoke failed or is incomplete, and no prior known-good version exists for rollback. Inspect production and establish a verified recovery target before any further mutation."
           else
-            echo "::error::Publication completed but smoke failed or is incomplete. Inspect the check report; for a release regression, restore the recorded prior Cloudflare version and rerun the smoke."
+            echo "::error::Publication completed but smoke failed or is incomplete. Inspect the check report; for a release regression, restore the recorded prior known-good Cloudflare version $PRIOR_KNOWN_GOOD_VERSION_ID and rerun the smoke."
           fi

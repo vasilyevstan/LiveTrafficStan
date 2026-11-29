@@ -71,11 +71,14 @@ describe('production deployment workflow', () => {
     expect(workflow).not.toContain('secrets.OBJECT_SHARES')
     expect(workflow).toContain('[[ "$OBJECT_SHARING_ENABLED" == true || "$OBJECT_SHARING_ENABLED" == false ]]')
   })
-  it('defaults to the production-qualified native source while retaining explicit legacy rollback', () => {
+  it('requires an explicitly supplied supported orbital source', () => {
     const source = workflow.match(/      orbital_source:([\s\S]*?)(?=\n      \w+:)/)?.[1]
-    expect(source).toContain('default: space-track')
-    expect(source).toContain('          - celestrak')
-    expect(source).toContain('          - space-track')
+    expect(source).toContain('required: true')
+    expect(source).toContain('type: string')
+    expect(source).not.toContain('default:')
+    expect(workflow).toContain(
+      'if [[ "$ORBITAL_SOURCE" != "celestrak" && "$ORBITAL_SOURCE" != "space-track" ]]',
+    )
     expect(source).toContain('no automatic source fallback')
     expect(workflow).toContain('--orbital-source "$ORBITAL_SOURCE"')
   })
@@ -86,7 +89,7 @@ describe('production deployment workflow', () => {
     expect(cleanup).not.toContain('if: always() &&')
     expect(cleanup).toContain('SECRETS_FILE: ${{ runner.temp }}/wrangler-production-secrets.json')
     expect(cleanup).toContain('run: rm -f "$SECRETS_FILE"')
-    expect(workflow).toContain("inputs.orbital_catalog_enabled && inputs.orbital_source == 'space-track'")
+    expect(workflow).toContain("steps.production-profile.outputs.orbital_catalog_enabled == 'true' && steps.production-profile.outputs.orbital_source == 'space-track'")
     expect(workflow).not.toContain('VITE_SPACE_TRACK_PASSWORD')
   })
   it('uses a fixed aircraft delivery choice and records it in smoke', () => {
@@ -98,10 +101,10 @@ describe('production deployment workflow', () => {
       'VITE_AIRCRAFT_ENDPOINT: /api/aircraft',
     )
     expect(workflow).toContain(
-      '"${{ inputs.sha }}"\n          "${{ inputs.aircraft_delivery }}"',
+      '"${{ inputs.sha }}"\n          "${{ steps.production-profile.outputs.aircraft_delivery }}"',
     )
     expect(workflow).toContain(
-      'echo "- Aircraft delivery: \\`${{ inputs.aircraft_delivery }}\\`"',
+      'echo "- Aircraft delivery: \\`${{ steps.production-profile.outputs.aircraft_delivery }}\\`"',
     )
     expect(workflow).not.toContain('npx wrangler secret put')
     expect(workflow).toContain('Prepare production secrets file')
@@ -114,7 +117,7 @@ describe('production deployment workflow', () => {
     expect(workflow).toContain('Remove production secrets file')
     expect(workflow).toContain('run: rm -f "$SECRETS_FILE"')
     expect(workflow).toContain(
-      '--var AIRCRAFT_DELIVERY:${{ inputs.aircraft_delivery }}',
+      '--var AIRCRAFT_DELIVERY:${{ steps.production-profile.outputs.aircraft_delivery }}',
     )
     expect(wrangler.vpc_services).toEqual([
       {
@@ -129,13 +132,13 @@ describe('production deployment workflow', () => {
       'description: Enable direct ADSB.lol plausible-route lookup',
     )
     expect(workflow).toContain(
-      'VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}',
+      'VITE_FLIGHT_ROUTE_ENABLED: ${{ steps.production-profile.outputs.flight_route_enabled }}',
     )
     expect(workflow).not.toContain('AVIATIONSTACK')
     expect(workflow).not.toContain('FLIGHT_ROUTE_QUOTA')
   })
 
-  it('retains the marine state identity without enabling its binding by default', () => {
+  it('retains the marine state identity without changing its binding lifecycle', () => {
     expect(wrangler.durable_objects).toBeUndefined()
     expect(wrangler.exports).toEqual({
       FlightRouteQuota: {
@@ -155,9 +158,9 @@ describe('production deployment workflow', () => {
 
   it('keeps marine credentials server-side and includes them in the atomic deployment', () => {
     expect(workflow).toContain('marine_supplement_enabled:')
-    expect(workflow).toContain('VITE_MARINE_SUPPLEMENT_ENABLED: ${{ inputs.marine_supplement_enabled }}')
+    expect(workflow).toContain('VITE_MARINE_SUPPLEMENT_ENABLED: ${{ steps.production-profile.outputs.marine_supplement_enabled }}')
     expect(workflow).toContain('--marine-enabled "$MARINE_ENABLED"')
-    expect(workflow).toContain('--var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}')
+    expect(workflow).toContain('--var MARINE_SUPPLEMENT_ENABLED:${{ steps.production-profile.outputs.marine_supplement_enabled }}')
     expect(workflow).toContain('node scripts/prepare-production-secrets.mjs')
     expect(secretsScript).toContain("['AISSTREAM_API_KEY', 'OPENWATERS_AIS_TOKEN']")
     expect(secretsScript).toContain('JSON.stringify(secrets)')
@@ -177,16 +180,16 @@ describe('production deployment workflow', () => {
       '--config ${{ runner.temp }}/wrangler-production.jsonc',
     )
     expect(workflow).toContain(
-      '--var ORBITAL_CATALOG_ENABLED:${{ inputs.orbital_catalog_enabled }}',
+      '--var ORBITAL_CATALOG_ENABLED:${{ steps.production-profile.outputs.orbital_catalog_enabled }}',
     )
     expect(workflow).toContain(
-      '"${{ inputs.aircraft_delivery }}"\n          "${{ inputs.orbital_catalog_enabled }}"',
+      '"${{ steps.production-profile.outputs.aircraft_delivery }}"\n          "${{ steps.production-profile.outputs.orbital_catalog_enabled }}"',
     )
     expect(workflow).toContain(
-      'echo "- Orbital catalog enabled: \\`${{ inputs.orbital_catalog_enabled }}\\`"',
+      'echo "- Orbital catalog enabled: \\`${{ steps.production-profile.outputs.orbital_catalog_enabled }}\\`"',
     )
     expect(workflow).toContain(
-      'echo "- Orbital coordinator enabled: \\`${{ inputs.orbital_catalog_enabled }}\\`"',
+      'echo "- Orbital coordinator enabled: \\`${{ steps.production-profile.outputs.orbital_catalog_enabled }}\\`"',
     )
     expect(workflow).toContain('starlink_catalog_enabled:')
     expect(workflow).toContain(
@@ -202,29 +205,39 @@ describe('production deployment workflow', () => {
       '--var "STARLINK_CATALOG_ENABLED:$STARLINK_ENABLED"',
     )
     expect(workflow).toContain(
-      '--var STARLINK_CATALOG_ENABLED:${{ inputs.starlink_catalog_enabled }}',
+      '--var STARLINK_CATALOG_ENABLED:${{ steps.production-profile.outputs.starlink_catalog_enabled }}',
     )
     expect(workflow).toContain(
-      '"${{ inputs.orbital_catalog_enabled }}"\n          "${{ inputs.starlink_catalog_enabled }}"',
+      '"${{ steps.production-profile.outputs.orbital_catalog_enabled }}"\n          "${{ steps.production-profile.outputs.starlink_catalog_enabled }}"',
     )
     expect(workflow).toContain(
-      'echo "- Starlink catalog enabled: \\`${{ inputs.starlink_catalog_enabled }}\\`"',
+      'echo "- Starlink catalog enabled: \\`${{ steps.production-profile.outputs.starlink_catalog_enabled }}\\`"',
     )
   })
 
   it('gates airport boards and deploys the private key atomically without exposing it to the client', () => {
     expect(workflow).toContain('airport_boards_enabled:')
-    expect(workflow).toContain('VITE_AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}')
+    expect(workflow).toContain('VITE_AIRPORT_BOARDS_ENABLED: ${{ steps.production-profile.outputs.airport_boards_enabled }}')
     expect(workflow).toContain('--airport-boards-enabled "$AIRPORT_BOARDS_ENABLED"')
-    expect(workflow).toContain('--var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}')
+    expect(workflow).toContain('--var AIRPORT_BOARDS_ENABLED:${{ steps.production-profile.outputs.airport_boards_enabled }}')
     expect(workflow).toContain('AERODATABOX_RAPIDAPI_KEY: ${{ secrets.AERODATABOX_RAPIDAPI_KEY }}')
     expect(secretsScript).toContain('secrets.AERODATABOX_RAPIDAPI_KEY = key')
     expect(workflow).not.toContain('VITE_AERODATABOX')
     expect(workflow).not.toContain('wrangler secret put')
-    expect(workflow).toContain('"${{ inputs.starlink_catalog_enabled }}"\n          "${{ inputs.airport_boards_enabled }}"')
+    expect(workflow).toContain('"${{ steps.production-profile.outputs.starlink_catalog_enabled }}"\n          "${{ steps.production-profile.outputs.airport_boards_enabled }}"')
   })
 
   it('records the active Cloudflare version and verified Static Asset identity', () => {
+    expect(workflow).toContain('- name: Capture prior active and known-good production state')
+    expect(workflow).toContain('node scripts/record-prior-worker-state.mjs')
+    expect(workflow).toContain('prior_known_good_version_id:')
+    expect(workflow).toContain('Prior active Cloudflare version ID:')
+    expect(workflow).toContain('Prior known-good Cloudflare version ID:')
+    expect(workflow).toContain('Prior active Cron triggers:')
+    expect(workflow).toContain('no prior known-good version exists for rollback')
+    expect(
+      workflow.indexOf('- name: Capture prior active and known-good production state'),
+    ).toBeLessThan(workflow.indexOf('- name: Resolve orbital KV namespace'))
     expect(workflow).toContain('Capture release build timestamp')
     expect(workflow).toContain('Capture release Static Asset hashes')
     expect(workflow).toContain('id: release-assets')
@@ -285,10 +298,41 @@ describe('production deployment workflow', () => {
       'ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || \'unverified\' }}',
     )
     expect(workflow).toContain(
+      'PRIOR_ACTIVE_VERSION_ID: ${{ steps.prior-production.outputs.prior_active_version_id || \'unverified\' }}',
+    )
+    expect(workflow).toContain(
+      'PRIOR_KNOWN_GOOD_VERSION_ID: ${{ steps.prior-production.outputs.prior_known_good_version_id || \'unverified\' }}',
+    )
+    expect(workflow).toContain(
       'INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || \'unavailable\' }}',
     )
     expect(workflow).toContain(
       'SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || \'unavailable\' }}',
     )
+  })
+
+  it('requires explicit feature overrides and passes only validated values to later shell commands', () => {
+    const featureInputs = [
+      'aircraft_photo_enabled',
+      'flight_route_enabled',
+      'orbital_catalog_enabled',
+      'starlink_catalog_enabled',
+      'orbital_source',
+      'marine_supplement_enabled',
+      'airport_boards_enabled',
+    ]
+    for (const name of featureInputs) {
+      const input = workflow
+        .split(`      ${name}:`)[1]
+        ?.split(/\n      \w+:|\n\npermissions:/, 1)[0]
+      expect(input, name).toContain('required: true')
+      expect(input, name).toContain('type: string')
+      expect(input, name).not.toContain('default:')
+    }
+    expect(workflow).toContain('Every production feature override must be explicitly true or false.')
+    expect(workflow).toContain('An active Cloudflare deployment exists; provide its separately recorded prior known-good version ID.')
+    expect(workflow).toContain('Production profile: explicit per-dispatch overrides')
+    expect(workflow).not.toMatch(/--var (?:ORBITAL_CATALOG_ENABLED|STARLINK_CATALOG_ENABLED|MARINE_SUPPLEMENT_ENABLED|AIRPORT_BOARDS_ENABLED):\\$\\{\\{ inputs\\./)
+    expect(workflow).not.toMatch(/VITE_(?:AIRCRAFT_PHOTO|FLIGHT_ROUTE|MARINE_SUPPLEMENT|AIRPORT_BOARDS)_ENABLED: \\$\\{\\{ inputs\\./)
   })
 })
