@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "id": "curated-reference-2026-10-17-v5",
+  "id": "curated-reference-2026-10-17-v6",
   "sourceCatalogId": "celestrak-curated-v1",
   "retrievedAt": "2026-10-17T12:17:07.523Z",
   "sha256": "d062e417f365701d3ef2951e400a9196700c514ced47960305f010681d0da5c0",
@@ -2627,27 +2627,9 @@
       ]
     },
     {
-      "noradCatalogId": "68837",
-      "sourceGroups": [
-        "stations"
-      ]
-    },
-    {
-      "noradCatalogId": "69049",
-      "sourceGroups": [
-        "stations"
-      ]
-    },
-    {
       "noradCatalogId": "69123",
       "sourceGroups": [
         "science"
-      ]
-    },
-    {
-      "noradCatalogId": "69180",
-      "sourceGroups": [
-        "stations"
       ]
     },
     {
@@ -2669,12 +2651,6 @@
       ]
     },
     {
-      "noradCatalogId": "100057",
-      "sourceGroups": [
-        "stations"
-      ]
-    },
-    {
       "noradCatalogId": "100460",
       "sourceGroups": [
         "gnss"
@@ -2687,21 +2663,9 @@
       ]
     },
     {
-      "noradCatalogId": "100712",
-      "sourceGroups": [
-        "stations"
-      ]
-    },
-    {
       "noradCatalogId": "100744",
       "sourceGroups": [
         "gnss"
-      ]
-    },
-    {
-      "noradCatalogId": "100882",
-      "sourceGroups": [
-        "stations"
       ]
     }
   ]
