@@ -1136,7 +1136,10 @@ describe('production smoke policy', () => {
         status: 503,
         headers: admissionHeaders('3'),
       }),
-      new Response('{"ac":[]}', { status: 200 }),
+      new Response('{"ac":[]}', {
+        status: 200,
+        headers: { 'X-LiveTrafficStan-Release': expectedReleaseSha },
+      }),
     ]
     const waits = []
     let fetches = 0
@@ -1175,6 +1178,7 @@ describe('production smoke policy', () => {
       workerProbe(expectedReleaseSha),
     ]
     const waits = []
+    const admissionWaits = []
     const fetchRelay = vi.fn(async () => responses.shift())
     const waitForRelease = () =>
       waitForExpectedWorkerRelease({
@@ -1188,9 +1192,11 @@ describe('production smoke policy', () => {
       fetchRelay,
       expectedReleaseSha,
       waitForRelease,
+      wait: async (delayMs) => admissionWaits.push(delayMs),
     })).resolves.toMatchObject({ status: 200 })
 
     expect(fetchRelay).toHaveBeenCalledTimes(2)
+    expect(admissionWaits).toEqual([1_000])
     expect(waits).toEqual([1_000])
   })
 
@@ -1274,6 +1280,70 @@ describe('production smoke policy', () => {
         'Private aircraft relay admission release SHA is missing or malformed',
       )
 
+      expect(fetchRelay).toHaveBeenCalledTimes(1)
+      expect(waitForRelease).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    [undefined, 'Private aircraft relay returned 503 without numeric Retry-After'],
+    ['later', 'Private aircraft relay returned 503 without numeric Retry-After'],
+    ['0', 'Private aircraft relay returned an unsafe Retry-After: 0 seconds'],
+    ['31', 'Private aircraft relay returned an unsafe Retry-After: 31 seconds'],
+  ])(
+    'preserves Retry-After safeguards for stale private relay admission: %s',
+    async (retryAfter, expectedError) => {
+      const expectedReleaseSha = 'b'.repeat(40)
+      const headers = {
+        'Cache-Control': 'no-store',
+        'X-LiveTrafficStan-Release': 'a'.repeat(40),
+        'X-LiveTrafficStan-Relay-Status': 'admission',
+      }
+      if (retryAfter !== undefined) headers['Retry-After'] = retryAfter
+      const fetchRelay = vi.fn(async () => new Response(null, {
+        status: 503,
+        headers,
+      }))
+      const waitForRelease = vi.fn()
+      const wait = vi.fn()
+
+      await expect(fetchPrivateRelayWithRetry({
+        fetchRelay,
+        expectedReleaseSha,
+        waitForRelease,
+        wait,
+      })).rejects.toThrow(expectedError)
+
+      expect(fetchRelay).toHaveBeenCalledTimes(1)
+      expect(waitForRelease).not.toHaveBeenCalled()
+      expect(wait).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([undefined, 'not-a-release-sha'])(
+    'does not retry a successful private relay response with a missing or malformed release SHA: %s',
+    async (observedReleaseSha) => {
+      const expectedReleaseSha = 'b'.repeat(40)
+      const headers = {}
+      if (observedReleaseSha) {
+        headers['X-LiveTrafficStan-Release'] = observedReleaseSha
+      }
+      const response = new Response('stale', { status: 200, headers })
+      const fetchRelay = vi.fn(async () => response)
+      const waitForRelease = vi.fn()
+
+      await expect(fetchPrivateRelayWithRetry({
+        fetchRelay,
+        expectedReleaseSha,
+        waitForRelease,
+      })).rejects.toThrow(formatWorkerReleaseMismatch({
+        expectedReleaseSha,
+        observedReleaseSha: observedReleaseSha ?? null,
+        target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+        status: 200,
+      }))
+
+      expect(response.bodyUsed).toBe(true)
       expect(fetchRelay).toHaveBeenCalledTimes(1)
       expect(waitForRelease).not.toHaveBeenCalled()
     },

@@ -490,7 +490,15 @@ export const fetchPrivateRelayWithRetry = async ({
         'x-livetrafficstan-release',
       )
       if (observedReleaseSha === expectedReleaseSha) return response
-      if (!releaseShaPattern.test(observedReleaseSha ?? '')) return response
+      if (!releaseShaPattern.test(observedReleaseSha ?? '')) {
+        await cancelResponseBody(response)
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha: observedReleaseSha ?? null,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
 
       await cancelResponseBody(response)
       if (
@@ -530,6 +538,27 @@ export const fetchPrivateRelayWithRetry = async ({
       )
     }
 
+    const retryAfter = response.headers.get('retry-after')
+    if (retryAfter === null || !/^\d+$/.test(retryAfter)) {
+      await cancelResponseBody(response)
+      throw new Error(
+        'Private aircraft relay returned 503 without numeric Retry-After',
+      )
+    }
+
+    const retryAfterSeconds = Number(retryAfter)
+    if (
+      retryAfterSeconds < 1 ||
+      retryAfterSeconds > maxRetryAfterSeconds
+    ) {
+      await cancelResponseBody(response)
+      throw new Error(
+        'Private aircraft relay returned an unsafe Retry-After: ' +
+          `${Number.isSafeInteger(retryAfterSeconds) ? retryAfterSeconds : 'unrepresentable'} seconds ` +
+          `(allowed 1-${maxRetryAfterSeconds}; local admission; attempt ${attempt})`,
+      )
+    }
+
     const observedReleaseSha = response.headers.get(
       'x-livetrafficstan-release',
     )
@@ -554,29 +583,9 @@ export const fetchPrivateRelayWithRetry = async ({
         }))
       }
       staleReleaseRetryUsed = true
+      await wait(retryAfterSeconds * 1_000, signal)
       await waitForRelease(signal)
       continue
-    }
-
-    const retryAfter = response.headers.get('retry-after')
-    if (retryAfter === null || !/^\d+$/.test(retryAfter)) {
-      await cancelResponseBody(response)
-      throw new Error(
-        'Private aircraft relay returned 503 without numeric Retry-After',
-      )
-    }
-
-    const retryAfterSeconds = Number(retryAfter)
-    if (
-      retryAfterSeconds < 1 ||
-      retryAfterSeconds > maxRetryAfterSeconds
-    ) {
-      await cancelResponseBody(response)
-      throw new Error(
-        'Private aircraft relay returned an unsafe Retry-After: ' +
-          `${Number.isSafeInteger(retryAfterSeconds) ? retryAfterSeconds : 'unrepresentable'} seconds ` +
-          `(allowed 1-${maxRetryAfterSeconds}; local admission; attempt ${attempt})`,
-      )
     }
 
     await cancelResponseBody(response)
