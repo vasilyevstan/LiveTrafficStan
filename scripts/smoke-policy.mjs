@@ -475,14 +475,48 @@ export const fetchWorkerResponseWithReleaseRetry = async ({
 export const fetchPrivateRelayWithRetry = async ({
   fetchRelay,
   expectedReleaseSha,
+  waitForRelease,
   maxAttempts = PRIVATE_RELAY_MAX_ATTEMPTS,
   maxRetryAfterSeconds = PRIVATE_RELAY_MAX_RETRY_AFTER_SECONDS,
   signal,
   wait = defaultWait,
 }) => {
+  let staleReleaseRetryUsed = false
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     signal?.throwIfAborted()
     const response = await fetchRelay(signal)
+    if (response.status === 200) {
+      const observedReleaseSha = response.headers.get(
+        'x-livetrafficstan-release',
+      )
+      if (observedReleaseSha === expectedReleaseSha) return response
+      if (!releaseShaPattern.test(observedReleaseSha ?? '')) {
+        await cancelResponseBody(response)
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha: observedReleaseSha ?? null,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+
+      await cancelResponseBody(response)
+      if (
+        staleReleaseRetryUsed ||
+        typeof waitForRelease !== 'function' ||
+        attempt >= maxAttempts
+      ) {
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+      staleReleaseRetryUsed = true
+      await waitForRelease(signal)
+      continue
+    }
     if (response.status !== 503) return response
 
     if (
@@ -490,15 +524,6 @@ export const fetchPrivateRelayWithRetry = async ({
       PRIVATE_RELAY_ADMISSION_STATUS
     ) {
       return response
-    }
-    if (
-      response.headers.get('x-livetrafficstan-release') !==
-      expectedReleaseSha
-    ) {
-      await cancelResponseBody(response)
-      throw new Error(
-        'Private aircraft relay admission release SHA does not match the deployed source',
-      )
     }
     if (response.headers.get('cache-control') !== 'no-store') {
       await cancelResponseBody(response)
@@ -532,6 +557,35 @@ export const fetchPrivateRelayWithRetry = async ({
           `${Number.isSafeInteger(retryAfterSeconds) ? retryAfterSeconds : 'unrepresentable'} seconds ` +
           `(allowed 1-${maxRetryAfterSeconds}; local admission; attempt ${attempt})`,
       )
+    }
+
+    const observedReleaseSha = response.headers.get(
+      'x-livetrafficstan-release',
+    )
+    if (!releaseShaPattern.test(observedReleaseSha ?? '')) {
+      await cancelResponseBody(response)
+      throw new Error(
+        'Private aircraft relay admission release SHA is missing or malformed',
+      )
+    }
+    if (observedReleaseSha !== expectedReleaseSha) {
+      await cancelResponseBody(response)
+      if (
+        staleReleaseRetryUsed ||
+        typeof waitForRelease !== 'function' ||
+        attempt >= maxAttempts
+      ) {
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+      staleReleaseRetryUsed = true
+      await wait(retryAfterSeconds * 1_000, signal)
+      await waitForRelease(signal)
+      continue
     }
 
     await cancelResponseBody(response)

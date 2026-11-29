@@ -498,6 +498,7 @@ const verifyAircraftProxy = async () => {
             signal,
           }),
         expectedReleaseSha,
+          waitForRelease: (signal) => waitForWorkerRelease(signal),
         signal: aircraftSmokeSignal,
       })
     } else {
