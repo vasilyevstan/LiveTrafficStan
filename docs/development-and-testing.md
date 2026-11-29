@@ -2944,18 +2944,18 @@ zero image request before selection, exactly one request for each reviewed
 asset, Blob-URL reuse by the tooltip without a hover request, and no retry
 after a terminal image failure.
 
-To build the protected direct-aircraft variant without changing defaults:
+For a non-production local build-configuration test only, the direct-aircraft
+endpoint can be set without changing defaults:
 
 ```bash
 VITE_AIRCRAFT_ENDPOINT=https://api.adsb.lol npm run build
 ```
 
-This proves only bundle configuration. Real acceptance additionally requires
-provider approval and a browser-origin response whose success and throttling
-states expose usable CORS. The production and rollback workflows pass `worker-proxy`,
-`oci-private-relay`, or `adsb-lol-direct` as the third argument to
-`scripts/smoke-production.mjs`; arbitrary endpoint strings are never workflow
-inputs. Private-relay smoke honors only a numeric, bounded local
+Do not use this command for a production deployment. Production deployment and
+rollback workflows use only the same-origin aircraft endpoint and the private
+OCI relay. Rollback checks the selected Worker version's actual delivery
+binding before any production mutation. Private-relay smoke honors only a
+numeric, bounded local
 `503 Retry-After`, retries at most twelve times, and still requires a real
 `200` aircraft payload before accepting the release. Each delay is at most
 30 seconds, so the maximum admission sleep is 330 seconds inside one

@@ -101,11 +101,15 @@ describe('production rollback workflow', () => {
       'VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}',
     )
     expect(workflow).toContain('aircraft_delivery:')
-    expect(workflow).toContain('          - worker-proxy')
+    expect(workflow).toContain('default: oci-private-relay')
     expect(workflow).toContain('          - oci-private-relay')
-    expect(workflow).toContain('          - adsb-lol-direct')
+    expect(workflow).not.toContain('          - worker-proxy')
+    expect(workflow).not.toContain('          - adsb-lol-direct')
     expect(workflow).toContain(
       'aircraft_endpoint_explicit:',
+    )
+    expect(workflow).toMatch(
+      /aircraft_endpoint_explicit:\n\s+description: Confirm the target build explicitly set VITE_AIRCRAFT_ENDPOINT\n\s+required: true\n\s+default: false/,
     )
     expect(workflow).toContain(
       'AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}',
@@ -114,7 +118,16 @@ describe('production rollback workflow', () => {
       'export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"',
     )
     expect(workflow).toContain(
-      'An implicit aircraft endpoint is valid only for worker-proxy targets.',
+      'Production rollback supports only the private OCI relay delivery mode.',
+    )
+    expect(workflow).toContain(
+      'Rollback requires explicit confirmation that the target build set its aircraft endpoint.',
+    )
+    expect(workflow.indexOf('Production rollback supports only the private OCI relay delivery mode.')).toBeLessThan(
+      workflow.indexOf('npx wrangler rollback'),
+    )
+    expect(workflow.indexOf('Production rollback supports only the private OCI relay delivery mode.')).toBeLessThan(
+      workflow.indexOf('npx wrangler deploy'),
     )
     expect(workflow).toContain(
       'VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}',
@@ -135,6 +148,13 @@ describe('production rollback workflow', () => {
     )
     expect(workflow).toContain(
       'resolve-starlink-version-state.mjs',
+    )
+    expect(workflow).toContain(
+      'cp scripts/verify-target-aircraft-delivery.mjs "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"',
+    )
+    expect(workflow).toContain('name: Verify target aircraft delivery mode')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"',
     )
     expect(workflow).toContain(
       'cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"',
@@ -275,6 +295,16 @@ describe('production rollback workflow', () => {
       workflow.indexOf('name: Roll back Cloudflare version'),
     )
     expect(releaseShaCheck).toBeLessThan(
+      workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
+    )
+    const aircraftDeliveryCheck = workflow.indexOf(
+      'name: Verify target aircraft delivery mode',
+    )
+    expect(aircraftDeliveryCheck).toBeGreaterThanOrEqual(0)
+    expect(aircraftDeliveryCheck).toBeLessThan(
+      workflow.indexOf('name: Roll back Cloudflare version'),
+    )
+    expect(aircraftDeliveryCheck).toBeLessThan(
       workflow.indexOf('name: Deploy disabled target with coordinator compatibility'),
     )
     expect(workflow).toContain(

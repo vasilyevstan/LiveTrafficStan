@@ -578,8 +578,8 @@ Service and private Tunnel, with
 The production proxy identifies the public project to ADSB.lol, forwards no
 browser credentials or arbitrary headers, follows no redirect, and applies no
 shared live-response cache. Fingerprinted application assets are cached
-separately. The former shared-egress `429` remains relevant only to the
-`worker-proxy` rollback/diagnostic mode. Current `oci-private-relay`
+separately. The former shared-egress `429` is historical diagnostic evidence, not a
+supported production or rollback delivery mode. Current `oci-private-relay`
 production requires an eventual real aircraft payload and treats provider
 `429` as a failed activation rather than evidence of reliable delivery.
 The production-access request is

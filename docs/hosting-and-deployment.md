@@ -1292,8 +1292,6 @@ browser
                                            |             |
                                            |             +--> aviationweather.gov
                                            |
-                                           +--> `worker-proxy`: api.adsb.lol
-                                           |
                                            +--> `oci-private-relay`
                                                 -> Workers VPC Service
                                                 -> Cloudflare Tunnel
@@ -1312,8 +1310,6 @@ browser --------------------------------> Photon HTTPS on explicit search
 browser --------------------------------> Digitraffic HTTPS + WSS
 browser --------------------------------> vrs-standing-data.adsb.lol
                                           on committed live-aircraft selection
-browser --------------------------------> api.adsb.lol only in the protected,
-                                          provider-approved direct mode
 ```
 
 `wrangler.jsonc`:
@@ -2699,7 +2695,14 @@ The workflow:
     route-enabled state, and result in the workflow summary and GitHub
     deployment.
 
-Aircraft delivery is an explicit per-deployment choice:
+Aircraft delivery is fixed to `oci-private-relay` for production deployments
+and rollbacks. Before either rollback mutation path, the workflow reads the
+selected Cloudflare version and requires exactly one
+`AIRCRAFT_DELIVERY=oci-private-relay` binding; missing, duplicate, malformed,
+or unsupported target values fail closed. It also requires an explicit
+operator-supplied confirmation that the target build set
+`VITE_AIRCRAFT_ENDPOINT`. That confirmation is not inferred from historical
+Worker metadata.
 
 ```bash
 gh workflow run deploy-production.yml \
@@ -2707,14 +2710,13 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
-  -f aircraft_delivery=worker-proxy \
+  -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
   -f flight_route_enabled=true
 ```
 
-`worker-proxy` is the rollback/diagnostic mode that uses shared Cloudflare
-egress. `oci-private-relay` keeps the same browser URL and uses the exact
-checked VPC Service ID in `wrangler.jsonc`. It requires
+`oci-private-relay` keeps the same browser URL and uses the exact checked VPC
+Service ID in `wrangler.jsonc`. It requires
 `AIRCRAFT_RELAY_AUTH_TOKEN` only in the protected `production` environment;
 the workflow writes it to a mode-600 temporary JSON file, passes that file to
 the same exact-source `wrangler deploy` through `--secrets-file`, and removes
@@ -2727,14 +2729,6 @@ Browser cookies, authorization, forwarding headers, and client IP are not
 copied. Missing private configuration returns local `503 Retry-After` and
 cannot fall back to shared egress.
 
-`adsb-lol-direct` sets the fixed browser endpoint to
-`https://api.adsb.lol`; it does not accept a caller-supplied URL. Do not
-dispatch direct mode until the provider has approved it and a bounded check
-proves that successful and throttled responses permit the production origin.
-If the direct CORS smoke fails after deployment, restore the recorded prior
-Cloudflare version or redeploy the accepted SHA with `worker-proxy`; do not add
-a public relay.
-
 Aircraft-photo activation is an explicit per-deployment choice:
 
 ```bash
@@ -2743,7 +2737,7 @@ gh workflow run deploy-production.yml \
   --ref main \
   -f sha=<40-character-current-main-sha> \
   -f artifact=application \
-  -f aircraft_delivery=worker-proxy \
+  -f aircraft_delivery=oci-private-relay \
   -f aircraft_photo_enabled=true \
   -f flight_route_enabled=true
 ```
@@ -3617,18 +3611,12 @@ guarantee of all-day reception under every load.
   policy;
 - when enabled, the immutable normalized orbital bootstrap bytes and caching
   policy;
-- in `worker-proxy` mode, one same-origin ADSB point request that either
-  returns valid aircraft JSON or truthfully preserves an upstream `429` with
-  the exact release and `no-store` headers;
 - in `oci-private-relay` mode, one successful same-origin aircraft payload
   through the bound private path; a numeric local `503 Retry-After` may delay
   the check for at most twelve attempts and 330 seconds of admission sleep
   inside one nine-minute deadline. Only the relay's explicit local admission
   marker is retryable; upstream `503`, `429`, authentication failure, VPC
   failure, malformed data, or any other status fails activation;
-- in `adsb-lol-direct` mode, one browser-origin ADSB point request that returns
-  valid aircraft JSON or an explicit `429` and permits the deployed origin
-  through CORS;
 - one bounded canonical same-origin AWC METAR request or valid 204;
 - disabled orbital deployments return `404` from the fixed route; enabled
   deployments return one bounded catalog under the target release's own
@@ -3671,12 +3659,11 @@ reach an upstream provider. Only a response with the required `400`,
 release SHA receives the same bounded propagation retry. Missing or malformed
 headers and all other policy failures fail immediately. After its release
 header matches, the smoke makes exactly one accepted live aircraft-provider
-request through the selected delivery path. In
-`worker-proxy`, an ADSB.lol `429` is recorded as provider throttling rather
-than a release regression. Direct mode additionally requires that response to
-be browser-readable. In `oci-private-relay`, bounded local `503` guidance may
-delay the probe without creating another provider request, but provider `429`
-and any failure to reach an eventual valid `200` fail activation.
+request through the fixed `oci-private-relay` path. Bounded local `503`
+guidance may delay the probe without creating another provider request, but
+provider `429` and any failure to reach an eventual valid `200` fail
+activation. Unsupported delivery modes fail closed in the Worker and are
+rejected by the deployment and rollback workflows.
 
 Canonical run `36642794309` passed this policy at exact source `18082a1e...`.
 A separate bounded public proof returned real JSON, then exact-release
@@ -3717,9 +3704,9 @@ application artifact and release identity. Private-relay source
 `1f9a2fd322f141fe761d3bf00113e1ab60526e6c` completed #11 with exact-byte
 deployment smoke, eventual real aircraft JSON, rendered desktop/mobile
 acceptance, and the measured E2 Micro canary. A truthful shared-egress `429`
-remains accepted only in `worker-proxy` rollback/diagnostic mode and is not
-proof of reliable aircraft delivery. No browser-automation framework is added
-solely for this Issue.
+was recorded under a historical diagnostic contract; it is not evidence for
+the current relay-only release contract or proof of reliable aircraft
+delivery. No browser-automation framework is added solely for this Issue.
 
 Automatic-route source `3370dfe3f1cc2614feff894643ed865978ec7edc`
 then passed exact-main validation `36299844911` and deployment/smoke
@@ -4032,11 +4019,12 @@ After a subsequent version exists:
    promotion;
 2. dispatch `.github/workflows/rollback-production.yml` from `main` with the
    exact current `main` SHA, target source SHA, recorded Cloudflare version ID,
-   public origin, artifact kind, aircraft-delivery mode, whether that target
-   build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target version's two
-   existing browser feature flags. The workflow derives release hashes and
-   timestamp from new-version metadata; provide receipt values only when
-   checking older versions without that metadata;
+   public origin, artifact kind, `oci-private-relay` delivery mode, whether
+   that target build explicitly set `VITE_AIRCRAFT_ENDPOINT`, and the target
+   version's two existing browser feature flags. The workflow checks the
+   actual target `AIRCRAFT_DELIVERY` binding before mutation. It derives
+   release hashes and timestamp from new-version metadata; provide receipt
+   values only when checking older versions without that metadata;
 3. rerun the same automated smoke and browser checks;
 4. keep production operations serialized;
 5. record the restored version and evidence.
@@ -4137,12 +4125,12 @@ resetting either namespace:
   served the retained schema-2 KV bundle without another CelesTrak refresh.
 
 Build-time environment presence is part of the recorded artifact identity.
-Versions deployed before the selectable aircraft-delivery mode did not set
-`VITE_AIRCRAFT_ENDPOINT`; their rollback input must therefore set
-`aircraft_endpoint_explicit=false` while retaining
-`aircraft_delivery=worker-proxy` for live smoke. Later versions set the
-endpoint explicitly and use `aircraft_endpoint_explicit=true`. The workflow
-rejects an implicit direct-provider target.
+Versions without an `AIRCRAFT_DELIVERY` binding, or with any value other than
+`oci-private-relay`, are rejected before production mutation. The
+`aircraft_endpoint_explicit` dispatch value is an operator confirmation about
+the target's build-time `VITE_AIRCRAFT_ENDPOINT`; it is not independently
+verified from historical Worker metadata and defaults to `false`. If that
+build input is unknown, stop rather than asserting `true`.
 
 Cloudflare supports rollback among the 100 most recent versions. Older recovery
 uses the exact repository SHA and locked dependency/build inputs. The target

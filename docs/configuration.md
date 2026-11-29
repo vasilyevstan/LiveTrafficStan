@@ -74,7 +74,7 @@ build:
 
 | Variable | Default | Validation and meaning |
 | --- | --- | --- |
-| `AIRCRAFT_DELIVERY` | `worker-proxy` | Protected selection of `worker-proxy`, `oci-private-relay`, or `adsb-lol-direct` |
+| `AIRCRAFT_DELIVERY` | `oci-private-relay` | The only supported production mode; deploy and rollback workflows reject other values, and the Worker fails closed |
 | `ORBITAL_CATALOG_ENABLED` | `false` | Exact `true` enables the fixed CelesTrak Cron, KV snapshot binding, SQLite Durable Object cadence coordinator, and same-origin catalog route; every other value leaves the updater and route disabled |
 | `STARLINK_CATALOG_ENABLED` | `false` | Exact `true`, together with `ORBITAL_CATALOG_ENABLED=true`, enables the independent 12-hour Starlink acquisition row and literal `/api/orbits/starlink` storage/bootstrap route; it adds no Cron, namespace, Durable Object, or browser-direct provider access |
 | `AIRPORT_BOARDS_ENABLED` | `false` | Exact `true` enables the fixed board route with `AIRPORT_BOARD_COORDINATOR`; source defaults remain disabled |

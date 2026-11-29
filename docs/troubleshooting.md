@@ -543,20 +543,12 @@ ADSB.lol. Common causes are:
 - replacing the endpoint with a server that does not allow browser CORS;
 - network filtering of `api.adsb.lol`.
 
-Production records one protected `aircraft_delivery` value:
-
-- `worker-proxy` uses `/api/aircraft` and the Cloudflare Worker;
-- `oci-private-relay` uses the same browser route, then the fixed Workers VPC
-  Service, private Tunnel, and loopback OCI relay;
-- `adsb-lol-direct` uses `https://api.adsb.lol` from the browser.
-
-For direct mode, inspect the provider response rather than the Worker route.
-The response must be `200` or an explicit throttling response and must allow
-the deployed origin through `Access-Control-Allow-Origin`. A JavaScript
-`TypeError: Failed to fetch` with an HTTP response visible only in DevTools
-usually means CORS is absent. Do not replace it with `mode: no-cors`: that
-produces an unreadable opaque response and cannot supply aircraft JSON or
-`Retry-After`.
+Production supports only `oci-private-relay`: the same-origin route passes
+through the fixed Workers VPC Service, private Tunnel, and loopback OCI relay.
+The deployment workflow fixes this mode, the rollback workflow verifies the
+selected version's actual delivery binding before mutation, and the Worker
+fails closed for any unsupported runtime mode. No browser-direct production
+mode is supported.
 
 The provider retries on its normal polling cadence. A temporary failure can
 therefore show `PARTIAL` before recovering. Inspect the warning in the browser
@@ -573,11 +565,10 @@ For the Cloudflare boundary:
 - `504` means the ten-second total upstream deadline expired;
 - upstream `403`, `429`, and `5xx` remain their original status and body.
 
-Workers Free uses shared outbound network identity. The 2026-09-23 production
-check confirmed that ADSB.lol can return `429` to that shared egress even when
-the same bounded request succeeds from another stable identity. This remains
-relevant to `worker-proxy` rollback/diagnostic mode only. Current production
-uses `oci-private-relay`; its deployment smoke may wait through bounded local
+An earlier production check recorded an ADSB.lol `429` from shared Cloudflare
+egress. That historical observation does not describe the current Worker,
+which fails closed for unsupported delivery modes. Current production uses
+`oci-private-relay`; its deployment smoke may wait through bounded local
 `503 Retry-After` guidance for at most twelve attempts and 330 seconds of
 admission sleep inside one nine-minute end-to-end deadline, but requires an
 eventual valid `200` aircraft payload. Only the relay's explicit local
