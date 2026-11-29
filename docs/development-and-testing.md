@@ -5514,6 +5514,50 @@ blocked requests to `tiles.emodnet-bathymetry.eu` (282), `s3.amazonaws.com`
 refused Chrome service connections (`www.google.com` 7, `accounts.google.com`
 4, `www.gstatic.com` 1). No temporary profile or Chrome process remained.
 
+## Mobile Find results smoke (L5-08)
+
+Run `node scripts/smoke-find-results.mjs` for an opt-in real-Chrome regression
+of the rendered Find result list. It reuses the style-reload smoke's local
+Vite, fixture styles and MQTT broker, CDP interception, refusing proxy, and
+cleanup. The only traffic fixture is twenty invented aircraft returned by the
+existing app-owned aircraft route. Local app assets, fixture styles/glyphs, empty
+marine REST fixtures, and the in-page fixture MQTT broker are permitted; all
+other page requests remain blocked.
+
+The scenario runs at a 390×568 emulated viewport and at a 517 px visual
+viewport on a 390×568 emulated screen. It verifies all twenty local results,
+uses real wheel input to prove `.control-panel__more-body` owns scrolling,
+checks that `elementFromPoint` reaches the last result button, and activates it
+through trusted mouse and Enter input at both sizes. Each activation starts with
+no selection and must select the exact fixture identity. Escape is tested from
+the open result list and separately from the selected inspector: focus returns
+to the visible, hit-testable Map tools disclosure owner (`Layers` on the compact
+dock), not necessarily the separate Find shortcut. The inspector Escape also
+clears selection. Keyboard focus is positioned programmatically before trusted
+key input; this does not certify keyboard traversal or physical touch.
+
+The 517 px case overrides Chrome's layout/visual viewport height while retaining
+the 390×568 emulated screen; it is not a physical keyboard or browser-chrome
+simulation. The smoke does not use OS geolocation, Photon, or live traffic.
+Chrome runs only on explicit invocation, not in Vitest or CI; fixture-isolation
+tests run with `npm test -- --run scripts/smoke-find-results.test.mjs`.
+
+Measured on 2026-11-29 with Chrome/158.0.8127.37:
+
+| Emulated viewport / screen | Panel scrollTop | scrollHeight / clientHeight | Last button vertical bounds |
+| --- | --- | --- | --- |
+| 390×568 / 390×568 | 0 → 1768 px | 1946 / 178 px | 358.234375–402.234375 px |
+| 390×517 / 390×568 | 0 → 1768 px | 1946 / 178 px | 307.234375–351.234375 px |
+
+Both cases rendered all twenty matches, kept document scrollTop at zero, and
+hit-tested `View aircraft FIND20` (horizontal bounds 318.84375–369 px). Trusted
+mouse clicks (`detail: 1`) and Enter activations (`detail: 0`) each selected
+`aircraft:f00013`. Escape from both tested contexts restored visible, hit-tested
+focus to `traffic-controls-map-tools-summary`. The external interception probe
+failed closed; no page request escaped interception. No production focus defect
+was reproduced, and no production code changed. This is emulated real-Chrome
+evidence, not physical-device certification.
+
 ## Location camera/Home race smoke (L5-02)
 
 Run `npm run smoke:location-race` (or set `CHROME_PATH` as above). It reuses the
