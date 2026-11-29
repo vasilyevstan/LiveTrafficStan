@@ -22,6 +22,8 @@ import {
   verifyMetarProxyContract,
   verifyTargetOrbitalCatalog,
   verifyTargetStarlinkCatalog,
+  verifyStaticAssetIdentity,
+  verifyStaticAssetResponse,
   waitForExpectedWorkerRelease,
   writeProductionSmokeReport,
 } from './smoke-policy.mjs'
@@ -35,13 +37,17 @@ const [
   orbitalCatalogEnabled = 'false',
   starlinkCatalogEnabled = 'false',
   airportBoardsEnabled = 'false',
+  staticAssetIdentityMode = 'build',
+  expectedIndexSha256 = '',
+  expectedServiceWorkerSha256 = '',
 ] = process.argv.slice(2)
 
 if (!deploymentUrl || !expectedReleaseSha) {
   throw new Error(
     'Usage: node scripts/smoke-production.mjs <deployment-url> <release-sha> ' +
       '[aircraft-delivery] [orbital-catalog-enabled] ' +
-      '[starlink-catalog-enabled] [airport-boards-enabled]',
+      '[starlink-catalog-enabled] [airport-boards-enabled] ' +
+      '[static-asset-identity-mode] [index-sha256] [sw-sha256]',
   )
 }
 
@@ -79,6 +85,28 @@ if (
 if (airportBoardsEnabled !== 'true' && airportBoardsEnabled !== 'false') {
   throw new Error('The airport boards flag must be "true" or "false"')
 }
+if (
+  ![
+    'build',
+    'recorded',
+    'unverified',
+    'compatible-build-unverified',
+  ].includes(staticAssetIdentityMode)
+) {
+  throw new Error('The Static Asset identity mode is invalid')
+}
+const hasExpectedAssetHashes =
+  expectedIndexSha256.length > 0 || expectedServiceWorkerSha256.length > 0
+if (
+  staticAssetIdentityMode === 'recorded' &&
+  (!/^[0-9a-f]{64}$/.test(expectedIndexSha256) ||
+    !/^[0-9a-f]{64}$/.test(expectedServiceWorkerSha256))
+) {
+  throw new Error('Recorded Static Asset hashes must both be lowercase SHA-256 values')
+}
+if (staticAssetIdentityMode !== 'recorded' && hasExpectedAssetHashes) {
+  throw new Error('Expected Static Asset hashes require recorded identity mode')
+}
 
 const targetOrbitalContract =
   orbitalCatalogEnabled === 'true'
@@ -114,6 +142,7 @@ assert(
 )
 
 const sha256 = (value) => createHash('sha256').update(value).digest('hex')
+let staticAssetIdentity
 
 const fetchWithTimeout = async (url, init = {}, timeoutMs = 15_000) => {
   const timeoutSignal = AbortSignal.timeout(timeoutMs)
@@ -126,15 +155,25 @@ const fetchWithTimeout = async (url, init = {}, timeoutMs = 15_000) => {
   })
 }
 
-const remoteBytes = async (pathname, expectedBytes) => {
-  const expectedHash = sha256(expectedBytes)
+const remoteBytes = async (
+  pathname,
+  expectedBytes,
+  { expectedHash = sha256(expectedBytes), matchBytes = true } = {},
+) => {
   let response
   let result
   for (const delayMs of DEPLOYMENT_PROPAGATION_RETRY_DELAYS_MS) {
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs))
     }
-    response = await fetchWithTimeout(new URL(pathname, baseUrl))
+    response = await fetchWithTimeout(new URL(pathname, baseUrl), {
+      redirect: 'manual',
+    })
+
+    if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => undefined)
+      throw new Error(`${pathname} redirected with HTTP ${response.status}`)
+    }
 
     if (!response.ok) {
       if (!isRetryableStaticAssetStatus(response.status)) {
@@ -145,8 +184,14 @@ const remoteBytes = async (pathname, expectedBytes) => {
     }
 
     const bytes = new Uint8Array(await response.arrayBuffer())
+    verifyStaticAssetResponse({
+      pathname,
+      status: response.status,
+      contentType: response.headers.get('content-type'),
+      byteLength: bytes.byteLength,
+    })
     result = { bytes, headers: response.headers }
-    if (sha256(bytes) === expectedHash) {
+    if (!matchBytes || sha256(bytes) === expectedHash) {
       break
     }
   }
@@ -157,22 +202,30 @@ const remoteBytes = async (pathname, expectedBytes) => {
 
 const verifyStaticAssets = async () => {
   const localIndex = await readFile('dist/index.html')
-  const remoteIndex = await remoteBytes('/', localIndex)
-  assert(
-    sha256(remoteIndex.bytes) === sha256(localIndex),
-    'Deployed index.html does not match the validated build',
-  )
+  const localIndexSha256 = sha256(localIndex)
+  const indexHashToMatch =
+    staticAssetIdentityMode === 'recorded'
+      ? expectedIndexSha256
+      : localIndexSha256
+  const remoteIndex = await remoteBytes('/', localIndex, {
+    expectedHash: indexHashToMatch,
+    matchBytes: staticAssetIdentityMode !== 'unverified',
+  })
   assert(
     remoteIndex.headers.get('cache-control')?.includes('must-revalidate'),
     'Deployed index.html is not configured for revalidation',
   )
 
   const localServiceWorker = await readFile('dist/sw.js')
-  const remoteServiceWorker = await remoteBytes('/sw.js', localServiceWorker)
-  assert(
-    sha256(remoteServiceWorker.bytes) === sha256(localServiceWorker),
-    'Deployed service worker does not match the validated build',
-  )
+  const localServiceWorkerSha256 = sha256(localServiceWorker)
+  const serviceWorkerHashToMatch =
+    staticAssetIdentityMode === 'recorded'
+      ? expectedServiceWorkerSha256
+      : localServiceWorkerSha256
+  const remoteServiceWorker = await remoteBytes('/sw.js', localServiceWorker, {
+    expectedHash: serviceWorkerHashToMatch,
+    matchBytes: staticAssetIdentityMode !== 'unverified',
+  })
   assert(
     remoteServiceWorker.headers
       .get('cache-control')
@@ -189,6 +242,19 @@ const verifyStaticAssets = async () => {
     remoteServiceWorker.headers.get('service-worker-allowed') === '/',
     'Deployed service worker scope header is missing',
   )
+  staticAssetIdentity = verifyStaticAssetIdentity({
+    mode: staticAssetIdentityMode,
+    indexSha256: sha256(remoteIndex.bytes),
+    serviceWorkerSha256: sha256(remoteServiceWorker.bytes),
+    localIndexSha256,
+    localServiceWorkerSha256,
+    expectedIndexSha256:
+      staticAssetIdentityMode === 'recorded' ? expectedIndexSha256 : '',
+    expectedServiceWorkerSha256:
+      staticAssetIdentityMode === 'recorded'
+        ? expectedServiceWorkerSha256
+        : '',
+  })
 
   const localManifest = await readFile('dist/manifest.webmanifest')
   const remoteManifest = await remoteBytes(
@@ -432,6 +498,7 @@ const verifyAircraftProxy = async () => {
             signal,
           }),
         expectedReleaseSha,
+          waitForRelease: (signal) => waitForWorkerRelease(signal),
         signal: aircraftSmokeSignal,
       })
     } else {
@@ -678,6 +745,7 @@ await writeProductionSmokeReport({
   result,
   targetOrigin: baseUrl.origin,
   expectedReleaseSha,
+  staticAssetIdentity,
 })
 process.exitCode = result.exitCode
 if (result.overall === 'passed') {

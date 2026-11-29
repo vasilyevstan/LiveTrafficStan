@@ -51,6 +51,7 @@ export const useMarineTraffic = (
   query: TrafficQuery | null,
   config: AppConfig['marine'],
   intentionallyPaused = false,
+  viewportIneligible = false,
 ) => {
   const [result, setResult] = useState<MarineTrafficResult>(initialResult)
   const providerRef = useRef<
@@ -58,6 +59,7 @@ export const useMarineTraffic = (
   >(undefined)
   const queryRef = useRef<TrafficQuery | null>(query)
   const intentionalPauseRef = useRef(intentionallyPaused)
+  const viewportIneligibleRef = useRef(viewportIneligible)
   const startProviderRef = useRef<
     ((initialQuery: TrafficQuery) => void) | undefined
   >(undefined)
@@ -66,6 +68,7 @@ export const useMarineTraffic = (
     const previousQuery = queryRef.current
     queryRef.current = query
     intentionalPauseRef.current = intentionallyPaused
+    viewportIneligibleRef.current = viewportIneligible
     const provider = providerRef.current
 
     if (provider) {
@@ -74,6 +77,7 @@ export const useMarineTraffic = (
         document.hidden,
         navigator.onLine,
         intentionallyPaused,
+        viewportIneligible,
       )
       if (networkPaused) provider.setPaused(true)
       if (query && query !== previousQuery) provider.updateQuery(query)
@@ -101,7 +105,7 @@ export const useMarineTraffic = (
         },
       }))
     }
-  }, [query, intentionallyPaused])
+  }, [query, intentionallyPaused, viewportIneligible])
 
   useEffect(() => {
     let disposed = false
@@ -127,8 +131,13 @@ export const useMarineTraffic = (
                 ...current,
                 status: {
                   ...status,
-                  paused: status.paused || queryRef.current === null,
-                  ...(queryRef.current === null ? { updating: false } : {}),
+                  paused:
+                    status.paused ||
+                    queryRef.current === null ||
+                    viewportIneligibleRef.current,
+                  ...(queryRef.current === null || viewportIneligibleRef.current
+                    ? { updating: false }
+                    : {}),
                 },
               }))
             }
@@ -141,6 +150,7 @@ export const useMarineTraffic = (
         document.hidden,
         navigator.onLine,
         intentionalPauseRef.current,
+        viewportIneligibleRef.current,
       ).networkPaused)
     }
 
@@ -154,6 +164,7 @@ export const useMarineTraffic = (
           document.hidden,
           navigator.onLine,
           intentionalPauseRef.current,
+          viewportIneligibleRef.current,
         ).networkPaused,
       )
     }

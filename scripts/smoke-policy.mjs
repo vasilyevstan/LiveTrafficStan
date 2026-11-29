@@ -287,7 +287,12 @@ const escapeSmokeText = (value) => String(value)
   .replace(/>/g, '&gt;')
   .replace(/[|`\\*_]/g, (value) => `\\${value}`)
 
-export const formatProductionSmokeReport = ({ overall, results }, targetOrigin, expectedReleaseSha) => {
+export const formatProductionSmokeReport = (
+  { overall, results },
+  targetOrigin,
+  expectedReleaseSha,
+  staticAssetIdentity,
+) => {
   const lines = [
     '### Production smoke checks',
     '',
@@ -305,18 +310,53 @@ export const formatProductionSmokeReport = ({ overall, results }, targetOrigin, 
   for (const { name, status, diagnostic = '' } of results) {
     lines.push(`| ${escapeSmokeText(name)} | ${status} | ${escapeSmokeText(diagnostic)} |`)
   }
+  if (staticAssetIdentity) {
+    lines.push(
+      '',
+      '### Static Asset identity',
+      '',
+      `- index.html SHA-256: \`${staticAssetIdentity.indexSha256}\``,
+      `- sw.js SHA-256: \`${staticAssetIdentity.serviceWorkerSha256}\``,
+      `- Byte identity: **${staticAssetIdentity.status}**`,
+    )
+    if (staticAssetIdentity.compatibleBuildMatch) {
+      lines.push(
+        `- Compatible rollback build match: **${staticAssetIdentity.compatibleBuildMatch}**`,
+      )
+    }
+  }
   return lines.join('\n') + '\n'
 }
 
 export const writeProductionSmokeReport = async ({
-  result, targetOrigin, expectedReleaseSha,
+  result, targetOrigin, expectedReleaseSha, staticAssetIdentity,
   summaryPath = process.env.GITHUB_STEP_SUMMARY,
   outputPath = process.env.GITHUB_OUTPUT,
 }) => {
-  const report = formatProductionSmokeReport(result, targetOrigin, expectedReleaseSha)
+  const report = formatProductionSmokeReport(
+    result,
+    targetOrigin,
+    expectedReleaseSha,
+    staticAssetIdentity,
+  )
   console.log(report)
   if (summaryPath) await appendFile(summaryPath, report)
-  if (outputPath) await appendFile(outputPath, `smoke_result=${result.overall}\n`)
+  if (outputPath) {
+    const outputs = [`smoke_result=${result.overall}`]
+    if (staticAssetIdentity) {
+      outputs.push(
+        `static_asset_identity=${staticAssetIdentity.status}`,
+        `static_asset_index_sha256=${staticAssetIdentity.indexSha256}`,
+        `static_asset_sw_sha256=${staticAssetIdentity.serviceWorkerSha256}`,
+      )
+      if (staticAssetIdentity.compatibleBuildMatch) {
+        outputs.push(
+          `static_asset_compatible_build_match=${staticAssetIdentity.compatibleBuildMatch}`,
+        )
+      }
+    }
+    await appendFile(outputPath, `${outputs.join('\n')}\n`)
+  }
 }
 
 const classifyWorkerReleaseProbe = (
@@ -435,14 +475,48 @@ export const fetchWorkerResponseWithReleaseRetry = async ({
 export const fetchPrivateRelayWithRetry = async ({
   fetchRelay,
   expectedReleaseSha,
+  waitForRelease,
   maxAttempts = PRIVATE_RELAY_MAX_ATTEMPTS,
   maxRetryAfterSeconds = PRIVATE_RELAY_MAX_RETRY_AFTER_SECONDS,
   signal,
   wait = defaultWait,
 }) => {
+  let staleReleaseRetryUsed = false
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
     signal?.throwIfAborted()
     const response = await fetchRelay(signal)
+    if (response.status === 200) {
+      const observedReleaseSha = response.headers.get(
+        'x-livetrafficstan-release',
+      )
+      if (observedReleaseSha === expectedReleaseSha) return response
+      if (!releaseShaPattern.test(observedReleaseSha ?? '')) {
+        await cancelResponseBody(response)
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha: observedReleaseSha ?? null,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+
+      await cancelResponseBody(response)
+      if (
+        staleReleaseRetryUsed ||
+        typeof waitForRelease !== 'function' ||
+        attempt >= maxAttempts
+      ) {
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+      staleReleaseRetryUsed = true
+      await waitForRelease(signal)
+      continue
+    }
     if (response.status !== 503) return response
 
     if (
@@ -450,15 +524,6 @@ export const fetchPrivateRelayWithRetry = async ({
       PRIVATE_RELAY_ADMISSION_STATUS
     ) {
       return response
-    }
-    if (
-      response.headers.get('x-livetrafficstan-release') !==
-      expectedReleaseSha
-    ) {
-      await cancelResponseBody(response)
-      throw new Error(
-        'Private aircraft relay admission release SHA does not match the deployed source',
-      )
     }
     if (response.headers.get('cache-control') !== 'no-store') {
       await cancelResponseBody(response)
@@ -494,6 +559,35 @@ export const fetchPrivateRelayWithRetry = async ({
       )
     }
 
+    const observedReleaseSha = response.headers.get(
+      'x-livetrafficstan-release',
+    )
+    if (!releaseShaPattern.test(observedReleaseSha ?? '')) {
+      await cancelResponseBody(response)
+      throw new Error(
+        'Private aircraft relay admission release SHA is missing or malformed',
+      )
+    }
+    if (observedReleaseSha !== expectedReleaseSha) {
+      await cancelResponseBody(response)
+      if (
+        staleReleaseRetryUsed ||
+        typeof waitForRelease !== 'function' ||
+        attempt >= maxAttempts
+      ) {
+        throw new Error(formatWorkerReleaseMismatch({
+          expectedReleaseSha,
+          observedReleaseSha,
+          target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+          status: response.status,
+        }))
+      }
+      staleReleaseRetryUsed = true
+      await wait(retryAfterSeconds * 1_000, signal)
+      await waitForRelease(signal)
+      continue
+    }
+
     await cancelResponseBody(response)
     if (attempt >= maxAttempts) {
       throw new Error(
@@ -508,6 +602,26 @@ export const fetchPrivateRelayWithRetry = async ({
 
 export const isRetryableStaticAssetStatus = (status) =>
   status === 404 || status >= 500
+
+export const verifyStaticAssetResponse = ({
+  pathname,
+  status,
+  contentType,
+  byteLength,
+}) => {
+  if (status !== 200) {
+    throw new Error(`${pathname} returned unexpected HTTP ${status}`)
+  }
+  if (!Number.isSafeInteger(byteLength) || byteLength <= 0) {
+    throw new Error(`${pathname} returned an empty body`)
+  }
+  if (
+    pathname === '/' &&
+    contentType?.split(';', 1)[0].trim().toLowerCase() !== 'text/html'
+  ) {
+    throw new Error('Deployed index.html has the wrong content type')
+  }
+}
 
 export const hasOneYearImmutableCacheControl = (value) => {
   if (typeof value !== 'string') return false
@@ -791,6 +905,101 @@ export const resolveTargetStarlinkSmokeContract = (target) => {
 
 const smokeAssert = (condition, message) => {
   if (!condition) throw new Error(message)
+}
+
+const staticAssetSha256Pattern = /^[0-9a-f]{64}$/
+
+export const verifyStaticAssetIdentity = ({
+  mode,
+  indexSha256,
+  serviceWorkerSha256,
+  localIndexSha256,
+  localServiceWorkerSha256,
+  expectedIndexSha256,
+  expectedServiceWorkerSha256,
+}) => {
+  if (
+    !staticAssetSha256Pattern.test(indexSha256 ?? '') ||
+    !staticAssetSha256Pattern.test(serviceWorkerSha256 ?? '')
+  ) {
+    throw new Error('Observed Static Asset hashes are invalid')
+  }
+
+  if (mode === 'build') {
+    if (
+      !staticAssetSha256Pattern.test(localIndexSha256 ?? '') ||
+      !staticAssetSha256Pattern.test(localServiceWorkerSha256 ?? '')
+    ) {
+      throw new Error('Validated build hashes are invalid')
+    }
+    if (
+      indexSha256 !== localIndexSha256 ||
+      serviceWorkerSha256 !== localServiceWorkerSha256
+    ) {
+      throw new Error('Deployed Static Assets do not match the validated build')
+    }
+    return {
+      status: 'build-verified',
+      indexSha256,
+      serviceWorkerSha256,
+    }
+  }
+
+  if (mode === 'recorded') {
+    if (
+      !staticAssetSha256Pattern.test(expectedIndexSha256 ?? '') ||
+      !staticAssetSha256Pattern.test(expectedServiceWorkerSha256 ?? '')
+    ) {
+      throw new Error('Recorded Static Asset hashes are invalid')
+    }
+    if (
+      indexSha256 !== expectedIndexSha256 ||
+      serviceWorkerSha256 !== expectedServiceWorkerSha256
+    ) {
+      throw new Error('Restored Static Assets do not match the release receipt')
+    }
+    return {
+      status: 'recorded-verified',
+      indexSha256,
+      serviceWorkerSha256,
+    }
+  }
+
+  if (mode === 'unverified') {
+    if (expectedIndexSha256 || expectedServiceWorkerSha256) {
+      throw new Error('Unverified Static Asset mode cannot include expected hashes')
+    }
+    return {
+      status: 'byte-identity-unverified',
+      indexSha256,
+      serviceWorkerSha256,
+    }
+  }
+
+  if (mode === 'compatible-build-unverified') {
+    if (
+      !staticAssetSha256Pattern.test(localIndexSha256 ?? '') ||
+      !staticAssetSha256Pattern.test(localServiceWorkerSha256 ?? '')
+    ) {
+      throw new Error('Compatible rollback build hashes are invalid')
+    }
+    if (
+      indexSha256 !== localIndexSha256 ||
+      serviceWorkerSha256 !== localServiceWorkerSha256
+    ) {
+      throw new Error(
+        'Compatible rollback Static Assets do not match the fresh target build',
+      )
+    }
+    return {
+      status: 'byte-identity-unverified',
+      compatibleBuildMatch: 'verified',
+      indexSha256,
+      serviceWorkerSha256,
+    }
+  }
+
+  throw new Error('Static Asset identity mode is invalid')
 }
 
 const isCanonicalTimestamp = (value) => {

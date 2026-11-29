@@ -75,6 +75,8 @@ supplementary marine WebSocket; use the actual local Worker for those paths.
 | `npm run preview` | Serve the production bundle with the local aircraft/METAR proxies |
 | `npm run check:deploy` | Bundle the Worker and Static Assets without credentials or deployment |
 | `npm run preview:worker` | Build and run the actual local Cloudflare `workerd` boundary |
+| `npm run smoke:style-reload` | Opt-in, fixture-only local Chrome regression for the actual TrafficMap Light -> Dark -> Light `style.load` reinstall; not part of `npm test` or CI |
+| `npm run smoke:location-race` | Opt-in, fixture-only local Chrome regression for App-owned delayed location, explicit/manual navigation, session Home and timeout/retry races |
 
 ### Map-first phone workspace (#540 / #554 / #641)
 
@@ -2571,6 +2573,11 @@ identity fences delayed diagnostic callbacks. Not-due events and read-only
 inspection do not acquire, overwrite results, reset source gates or expose
 provider bodies, URLs, credentials or attempt identities. Optional diagnostic
 I/O failure is explicitly warned without changing publication or admission.
+Fake-clock native refresh regressions hold a KV publication or reject completion
+persistence, then verify the exact 90-second stuck boundary, failing later Cron
+executions, read-only status/header diagnostics, and unchanged committed parent
+and Starlink fences through actor recreation and seven days. Only the original
+settled publication can complete its own pending attempt.
 
 Producer isolation regressions reproduce the October 16 ordinary receipt:
 `visual-gp` aborts at the existing ten-second deadline, then an overdue
@@ -2944,18 +2951,18 @@ zero image request before selection, exactly one request for each reviewed
 asset, Blob-URL reuse by the tooltip without a hover request, and no retry
 after a terminal image failure.
 
-To build the protected direct-aircraft variant without changing defaults:
+For a non-production local build-configuration test only, the direct-aircraft
+endpoint can be set without changing defaults:
 
 ```bash
 VITE_AIRCRAFT_ENDPOINT=https://api.adsb.lol npm run build
 ```
 
-This proves only bundle configuration. Real acceptance additionally requires
-provider approval and a browser-origin response whose success and throttling
-states expose usable CORS. The production and rollback workflows pass `worker-proxy`,
-`oci-private-relay`, or `adsb-lol-direct` as the third argument to
-`scripts/smoke-production.mjs`; arbitrary endpoint strings are never workflow
-inputs. Private-relay smoke honors only a numeric, bounded local
+Do not use this command for a production deployment. Production deployment and
+rollback workflows use only the same-origin aircraft endpoint and the private
+OCI relay. Rollback checks the selected Worker version's actual delivery
+binding before any production mutation. Private-relay smoke honors only a
+numeric, bounded local
 `503 Retry-After`, retries at most twelve times, and still requires a real
 `200` aircraft payload before accepting the release. Each delay is at most
 30 seconds, so the maximum admission sleep is 330 seconds inside one
@@ -3843,6 +3850,12 @@ proves:
   the scrollable controls stay at or below 58vh at 390x844 and 390x568;
 - reconnect restores the external style in the same canvas with one shell
   cache and no unexpected runtime/console errors.
+
+The current shell generator precaches the canonical `/` document, not
+`/index.html`, because production redirects `/index.html` to `/`. On network
+failure, both navigation paths use the cached root response. An upgrade may
+retain an older `/index.html` entry in its predecessor cache; that redirected
+response is not used as the offline fallback.
 
 The A→B→A production exercise proves:
 
@@ -5424,6 +5437,181 @@ Do not repeatedly use the local edge check as a provider load loop. All path,
 timeout, body-size, redirect, status, `Retry-After`, and cancellation cases use
 mocked deterministic tests.
 
+## Style reload smoke
+
+`scripts/smoke-style-reload.mjs` is an opt-in local regression for the real
+TrafficMap theme reload. The installer unit test in `trafficStyle.test.ts`
+cannot exercise the actual `map.setStyle` -> `style.load` path, canvas and
+camera ownership, selection, pickability, trails, or provider lifecycle, so
+this smoke drives the unmodified app in installed Chrome:
+
+```sh
+npm run smoke:style-reload
+# or, with a non-default Chrome binary:
+CHROME_PATH=/path/to/chrome node scripts/smoke-style-reload.mjs
+```
+
+It needs only Node 24 (built-in `fetch`/`WebSocket`), the existing Vite and
+React plugin, and a local Chrome; it adds no dependency and is not part of
+`npm test`, the merge checklist, or CI. The script:
+
+- starts Vite programmatically on an ephemeral `127.0.0.1` port with
+  `configFile: false`, so the ADSB.fi and AWC dev proxies are absent, and
+  clears `VITE_*` overrides (photos, flight routes, airport boards, object
+  sharing, and the marine supplement are disabled);
+- launches headless Chrome with a throwaway profile under
+  `node_modules/.cache/style-reload-smoke-*`, DevTools on port `0`, every
+  non-loopback host resolved to `NOTFOUND`, and a loopback refusing proxy
+  sink;
+- enables CDP `Fetch` interception for every request and fails closed unless
+  a probe `https://interception-probe.invalid/` request is observed and
+  rejected before the app loads;
+- serves fixtures only: source-free Light/Dark styles at the default
+  OpenFreeMap style URLs (distinct names and background colors), empty glyph
+  responses, two ADSB.fi-shaped aircraft at the requested point (the first
+  moves by 0.012 degrees between the first two polls), and empty Digitraffic
+  REST responses. The configured Digitraffic MQTT URL is replaced in-page by a
+  minimal MQTT 3.1.1 fixture broker; every other non-loopback WebSocket throws.
+  Any other request, including other `/api/` paths, terrain/bathymetry tiles,
+  and providers such as Photon, is failed and reported by host.
+
+The flow waits on lifecycle conditions (fixture style name, polls, MQTT
+subscribe, selection, held style requests) rather than fixed sleeps. It
+native-clicks aircraft `abc5a1`, waits for its second observed poll and the
+resulting trail, opens **Settings**, records the baseline, then toggles DARK and
+LIGHT. Each new style response is held until the smoke has observed the
+pending request and the unchanged previous style, then released. It asserts:
+
+- exactly one canvas, and the same MapLibre map, canvas, and container;
+- deep-equal camera center, zoom, bearing, and pitch;
+- all traffic layers reinstalled with the same selected aircraft, aircraft
+  features, and trail data, and the matching fixture background;
+- no theme-triggered aircraft or marine REST request, one MQTT socket, one
+  CONNECT, no close or reconnect (a reload window that could overlap a
+  scheduled 20-second aircraft poll fails as inconclusive);
+- after reload, native clicks select the other aircraft and then the original,
+  proving rendered pickability;
+- no refused WebSocket, page exception, interception error, or escaped
+  non-browser-service request.
+
+Chrome's own connections to `accounts.google.com`, `www.google.com`, and
+`www.gstatic.com` reach the refusing sink despite disabled background
+networking; only these observed exact hosts are counted as refused, while any
+other host reaching the sink fails the run. A request aborted by the page before
+its interception verdict is reported as canceled. The Vite server, Chrome, CDP
+socket, refusing sink, and temporary profile are removed on success, failure,
+SIGINT/SIGTERM, or the 150-second total deadline. Output ends with `PASS` and a
+JSON evidence block, or `FAIL` with partial evidence and exit code `1`.
+
+Measured on macOS with Node v24.13.1 and Chrome 158.0.8127.37 (ANGLE Metal,
+Apple M4): `PASS` with the interception probe blocked, 13 traffic layers
+reinstalled after each toggle, a 334 ms reload window, styles
+`light -> dark -> light`, 2 aircraft and 2 marine REST requests (all before the
+toggles), MQTT `created 1, open 1, closed 0, connects 1, subscribes 1`, a
+two-point trail, post-reload picks `aircraft:abc5a2 -> aircraft:abc5a1`,
+blocked requests to `tiles.emodnet-bathymetry.eu` (282), `s3.amazonaws.com`
+(2), `rata.digitraffic.fi` (2), and one non-fixture local `/api/` path, and 12
+refused Chrome service connections (`www.google.com` 7, `accounts.google.com`
+4, `www.gstatic.com` 1). No temporary profile or Chrome process remained.
+
+## Mobile Find results smoke (L5-08)
+
+Run `node scripts/smoke-find-results.mjs` for an opt-in real-Chrome regression
+of the rendered Find result list. It reuses the style-reload smoke's local
+Vite, fixture styles and MQTT broker, CDP interception, refusing proxy, and
+cleanup. The only traffic fixture is twenty invented aircraft returned by the
+existing app-owned aircraft route. Local app assets, fixture styles/glyphs, empty
+marine REST fixtures, and the in-page fixture MQTT broker are permitted; all
+other page requests remain blocked.
+
+The scenario runs at a 390×568 emulated viewport and at a 517 px visual
+viewport on a 390×568 emulated screen. It verifies all twenty local results,
+uses real wheel input to prove `.control-panel__more-body` owns scrolling,
+checks that `elementFromPoint` reaches the last result button, and activates it
+through trusted mouse and Enter input at both sizes. Each activation starts with
+no selection and must select the exact fixture identity. Escape is tested from
+the open result list and separately from the selected inspector: focus returns
+to the visible, hit-testable Map tools disclosure owner (`Layers` on the compact
+dock), not necessarily the separate Find shortcut. The inspector Escape also
+clears selection. Keyboard focus is positioned programmatically before trusted
+key input; this does not certify keyboard traversal or physical touch.
+
+The 517 px case overrides Chrome's layout/visual viewport height while retaining
+the 390×568 emulated screen; it is not a physical keyboard or browser-chrome
+simulation. The smoke does not use OS geolocation, Photon, or live traffic.
+Chrome runs only on explicit invocation, not in Vitest or CI; fixture-isolation
+tests run with `npm test -- --run scripts/smoke-find-results.test.mjs`.
+
+Measured on 2026-11-29 with Chrome/158.0.8127.37:
+
+| Emulated viewport / screen | Panel scrollTop | scrollHeight / clientHeight | Last button vertical bounds |
+| --- | --- | --- | --- |
+| 390×568 / 390×568 | 0 → 1768 px | 1946 / 178 px | 358.234375–402.234375 px |
+| 390×517 / 390×568 | 0 → 1768 px | 1946 / 178 px | 307.234375–351.234375 px |
+
+Both cases rendered all twenty matches, kept document scrollTop at zero, and
+hit-tested `View aircraft FIND20` (horizontal bounds 318.84375–369 px). Trusted
+mouse clicks (`detail: 1`) and Enter activations (`detail: 0`) each selected
+`aircraft:f00013`. Escape from both tested contexts restored visible, hit-tested
+focus to `traffic-controls-map-tools-summary`. The external interception probe
+failed closed; no page request escaped interception. No production focus defect
+was reproduced, and no production code changed. This is emulated real-Chrome
+evidence, not physical-device certification.
+
+## Location camera/Home race smoke (L5-02)
+
+Run `npm run smoke:location-race` (or set `CHROME_PATH` as above). It reuses the
+style-reload smoke's local Vite/Chrome/CDP lifecycle, request interception,
+refusing proxy, fixture styles/aircraft/MQTT, deadline and cleanup. The original
+Light -> Dark -> Light scenario remains separate and unchanged.
+
+This regression runs the actual unmodified App and TrafficMap. Before App
+loads, it installs synthetic permission and one-shot geolocation fixtures
+(no OS permission prompt), and a fixture-only online indicator. Native CDP
+input opens Find, types/submits coordinates or a synthetic place query,
+selects the place result, pans with ArrowRight, and clicks Center.
+Only the exact synthetic Photon query is fulfilled locally; all other
+external requests remain blocked. Coordinates are invented, never acquired
+from the OS or sent to a real provider.
+
+The five isolated page scenarios cover:
+
+- a granted startup fix arriving after coordinate navigation;
+- a requested fix arriving after newer coordinate navigation, selected place
+  navigation, or trusted manual keyboard panning;
+- request A timing out, retry B succeeding, then A's success callback arriving
+  last without changing B's Home, location revision, view request or camera.
+
+For the first four, the delayed fix updates App's session Home rounded to
+three decimal places without changing the settled camera or issuing a view
+request. The next Center uses that Home. The retry scenario checks the
+19,999/20,000 ms timeout boundary, preserved fallback Home/camera and visible
+timeout message, successful retry navigation, and Center retaining B's Home.
+The deterministic fake clock advances only the browser geolocation fixture's
+timeout callbacks: App receives the same configured `getCurrentPosition`
+options, while MapLibre, provider cadence and animation clocks remain real.
+No real 20-second wait is needed.
+
+Read-only React fiber observers inspect the actual rendered App location state
+and TrafficMap view props; they never invoke application callbacks or modify
+state. Assertions also check the real settled MapLibre camera, target projection
+inside the canvas, and retained map/canvas ownership. Center's target is the
+App-requested Home, not necessarily the full-canvas midpoint because the
+existing layout-aware framing is preserved.
+
+The smoke is opt-in, not part of Vitest or CI. Focused fixture routing/clock
+tests run with `npm test -- --run scripts/smoke-location-race.test.mjs
+scripts/smoke-style-reload.test.mjs src/app/locationCameraIntent.test.ts
+src/app/geolocation.test.ts`. Local Chrome coverage is not OS geolocation,
+physical touch/device, real Photon/provider, or production acceptance.
+
+Limitations: the fixture styles have no vector sources, so this proves neither
+actual OpenFreeMap vector tiles nor cartographic rendering; keep the
+screenshot comparison in the browser smoke test. It makes no ADSB.fi,
+Digitraffic, Photon, or other provider request and proves no production
+provider, Worker, or deployment behavior. A local hardware or software WebGL
+pass is not a production, mobile, touch, or physical-device acceptance gate.
+
 ## Production deployment validation
 
 The production workflow is manual, exact-SHA, and restricted to the GitHub
@@ -6244,6 +6432,8 @@ boundary that is not demand-triggered: they load right after map construction.
 gzip-9/Brotli-11 checks:
 
 - entry JavaScript: at most 545 KiB gzip and 440 KiB Brotli;
+- initial JavaScript (entry plus every modulepreload JavaScript URL): at most
+  556 KiB gzip and 450 KiB Brotli, measured as a separate sum;
 - vessel flag pixels: at most 60 KiB gzip;
 - orbital advanced UI: at most 12 KiB gzip;
 - airport details/board: at most 8 KiB gzip;

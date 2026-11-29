@@ -973,11 +973,12 @@ enforces compressed entry and semantic lazy-chunk budgets, and rejects an
 application shell above 4 MiB uncompressed. Vessel flag pixels, orbital
 advanced UI, and airport details/boards load only on demand, while the complete
 emitted asset set remains atomically precached. Root navigation is
-network-first with cached `index.html` only as the offline fallback. Exact shell
-assets are cache-first across the current and immediate predecessor generations
-so an older controlled tab can finish a deferred hashed import during an
-update. Every other request keeps ordinary network behavior and receives no
-generic HTML fallback.
+network-first; a failed `/` or `/index.html` navigation uses the canonical
+cached `/` response. `/index.html` is not precached because production redirects
+it to `/`. Exact shell assets are cache-first across the current and immediate
+predecessor generations so an older controlled tab can finish a deferred
+hashed import during an update. Every other request keeps ordinary network
+behavior and receives no generic HTML fallback.
 
 The local source-free MapLibre fallback contains only a theme-aware background.
 It is installed into the existing map when the configured external style cannot

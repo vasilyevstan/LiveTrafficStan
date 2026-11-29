@@ -35,6 +35,8 @@ import {
   verifyTargetOrbitalCatalog,
   verifyTargetStarlinkCatalog,
   waitForExpectedWorkerRelease,
+  verifyStaticAssetResponse,
+  verifyStaticAssetIdentity,
 } from './smoke-policy.mjs'
 
 const repositoryRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -629,6 +631,123 @@ describe('production smoke policy', () => {
       expect((await runProductionSmokeChecks([])).overall).toBe('incomplete')
     })
 
+    it('verifies recorded asset hashes and explicitly distinguishes unknown byte identity', () => {
+      const indexSha256 = 'a'.repeat(64)
+      const serviceWorkerSha256 = 'b'.repeat(64)
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'build',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: indexSha256,
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'build-verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'recorded',
+          indexSha256,
+          serviceWorkerSha256,
+          expectedIndexSha256: indexSha256,
+          expectedServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'recorded-verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'unverified',
+          indexSha256,
+          serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'byte-identity-unverified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(
+        verifyStaticAssetIdentity({
+          mode: 'compatible-build-unverified',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: indexSha256,
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toEqual({
+        status: 'byte-identity-unverified',
+        compatibleBuildMatch: 'verified',
+        indexSha256,
+        serviceWorkerSha256,
+      })
+      expect(() =>
+        verifyStaticAssetIdentity({
+          mode: 'compatible-build-unverified',
+          indexSha256,
+          serviceWorkerSha256,
+          localIndexSha256: 'c'.repeat(64),
+          localServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toThrow('Compatible rollback Static Assets do not match the fresh target build')
+      expect(() =>
+        verifyStaticAssetIdentity({
+          mode: 'recorded',
+          indexSha256,
+          serviceWorkerSha256,
+          expectedIndexSha256: 'c'.repeat(64),
+          expectedServiceWorkerSha256: serviceWorkerSha256,
+        }),
+      ).toThrow('Restored Static Assets do not match the release receipt')
+    })
+
+    it('requires a nonempty HTTP 200 response and HTML for the canonical root', () => {
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'text/html; charset=utf-8',
+          byteLength: 1,
+        }),
+      ).not.toThrow()
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 204,
+          contentType: 'text/html',
+          byteLength: 0,
+        }),
+      ).toThrow('returned unexpected HTTP 204')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'text/html',
+          byteLength: 0,
+        }),
+      ).toThrow('returned an empty body')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/',
+          status: 200,
+          contentType: 'application/octet-stream',
+          byteLength: 1,
+        }),
+      ).toThrow('wrong content type')
+      expect(() =>
+        verifyStaticAssetResponse({
+          pathname: '/sw.js',
+          status: 200,
+          contentType: 'application/javascript',
+          byteLength: 0,
+        }),
+      ).toThrow('returned an empty body')
+    })
+
     it('writes the same bounded escaped report to stdout and Actions and propagates write errors', async () => {
       const directory = mkdtempSync(join(tmpdir(), 'smoke-report-'))
       try {
@@ -649,6 +768,61 @@ describe('production smoke policy', () => {
         expect(unsafe.results[0].diagnostic.length).toBe(512)
         expect(formatProductionSmokeReport(unsafe, 'https://app.example', releaseSha))
           .toContain(' \\| &lt;script&gt;\\`')
+      } finally {
+        rmSync(directory, { recursive: true })
+      }
+    })
+
+    it('records static asset hashes and the exact identity status in the report outputs', async () => {
+      const directory = mkdtempSync(join(tmpdir(), 'smoke-asset-identity-'))
+      try {
+        const result = await runProductionSmokeChecks([
+          { name: 'Static assets', run: async () => undefined },
+        ])
+        const identity = {
+          status: 'byte-identity-unverified',
+          indexSha256: 'a'.repeat(64),
+          serviceWorkerSha256: 'b'.repeat(64),
+        }
+        const summaryPath = join(directory, 'summary')
+        const outputPath = join(directory, 'output')
+        const log = vi.spyOn(console, 'log').mockImplementation(() => undefined)
+        await writeProductionSmokeReport({
+          result,
+          targetOrigin: 'https://app.example',
+          expectedReleaseSha: releaseSha,
+          staticAssetIdentity: identity,
+          summaryPath,
+          outputPath,
+        })
+        expect(readFileSync(summaryPath, 'utf8')).toContain(
+          'Byte identity: **byte-identity-unverified**',
+        )
+        expect(readFileSync(summaryPath, 'utf8')).toBe(log.mock.calls[0][0])
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          `static_asset_index_sha256=${identity.indexSha256}`,
+        )
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          'static_asset_identity=byte-identity-unverified',
+        )
+        const compatibleIdentity = {
+          ...identity,
+          compatibleBuildMatch: 'verified',
+        }
+        await writeProductionSmokeReport({
+          result,
+          targetOrigin: 'https://app.example',
+          expectedReleaseSha: releaseSha,
+          staticAssetIdentity: compatibleIdentity,
+          summaryPath,
+          outputPath,
+        })
+        expect(readFileSync(summaryPath, 'utf8')).toContain(
+          'Compatible rollback build match: **verified**',
+        )
+        expect(readFileSync(outputPath, 'utf8')).toContain(
+          'static_asset_compatible_build_match=verified',
+        )
       } finally {
         rmSync(directory, { recursive: true })
       }
@@ -720,10 +894,20 @@ describe('production smoke policy', () => {
     expect(isRetryableStaticAssetStatus(503)).toBe(true)
     expect(isRetryableStaticAssetStatus(403)).toBe(false)
     expect(smokeScript).toContain(
-      "const remoteIndex = await remoteBytes('/', localIndex)",
+      "const remoteIndex = await remoteBytes('/', localIndex, {",
     )
     expect(smokeScript).toContain(
-      'if (sha256(bytes) === expectedHash)',
+      "response = await fetchWithTimeout(new URL(pathname, baseUrl), {\n      redirect: 'manual',",
+    )
+    expect(smokeScript).toContain(
+      'if (response.status >= 300 && response.status < 400)',
+    )
+    expect(smokeScript).toContain('verifyStaticAssetResponse({')
+    expect(smokeScript).toContain(
+      '`${pathname} redirected with HTTP ${response.status}`',
+    )
+    expect(smokeScript).toContain(
+      'if (!matchBytes || sha256(bytes) === expectedHash)',
     )
   })
 
@@ -756,6 +940,9 @@ describe('production smoke policy', () => {
 
     expect(relayBranch).toContain('await waitForWorkerRelease(aircraftSmokeSignal)')
     expect(relayBranch).toContain('fetchPrivateRelayWithRetry({')
+    expect(relayBranch).toContain(
+      'waitForRelease: (signal) => waitForWorkerRelease(signal)',
+    )
     expect(relayBranch).toContain('signal: aircraftSmokeSignal')
     expect(relayBranch).not.toContain('fetchWorkerResponseWithReleaseRetry')
   })
@@ -949,7 +1136,10 @@ describe('production smoke policy', () => {
         status: 503,
         headers: admissionHeaders('3'),
       }),
-      new Response('{"ac":[]}', { status: 200 }),
+      new Response('{"ac":[]}', {
+        status: 200,
+        headers: { 'X-LiveTrafficStan-Release': expectedReleaseSha },
+      }),
     ]
     const waits = []
     let fetches = 0
@@ -964,6 +1154,200 @@ describe('production smoke policy', () => {
     expect(fetches).toBe(3)
     expect(waits).toEqual([20_000, 3_000])
   })
+
+  it('re-waits for a stale private relay admission release before retrying', async () => {
+    const expectedReleaseSha = 'b'.repeat(40)
+    const staleReleaseSha = 'a'.repeat(40)
+    const responses = [
+      new Response(null, {
+        status: 503,
+        headers: {
+          'Cache-Control': 'no-store',
+          'Retry-After': '1',
+          'X-LiveTrafficStan-Release': staleReleaseSha,
+          'X-LiveTrafficStan-Relay-Status': 'admission',
+        },
+      }),
+      new Response('{"ac":[]}', {
+        status: 200,
+        headers: { 'X-LiveTrafficStan-Release': expectedReleaseSha },
+      }),
+    ]
+    const releaseProbes = [
+      workerProbe(staleReleaseSha),
+      workerProbe(expectedReleaseSha),
+    ]
+    const waits = []
+    const admissionWaits = []
+    const fetchRelay = vi.fn(async () => responses.shift())
+    const waitForRelease = () =>
+      waitForExpectedWorkerRelease({
+        fetchProbe: async () => releaseProbes.shift(),
+        expectedReleaseSha,
+        retryDelaysMs: [0, 1_000],
+        wait: async (delayMs) => waits.push(delayMs),
+      })
+
+    await expect(fetchPrivateRelayWithRetry({
+      fetchRelay,
+      expectedReleaseSha,
+      waitForRelease,
+      wait: async (delayMs) => admissionWaits.push(delayMs),
+    })).resolves.toMatchObject({ status: 200 })
+
+    expect(fetchRelay).toHaveBeenCalledTimes(2)
+    expect(admissionWaits).toEqual([1_000])
+    expect(waits).toEqual([1_000])
+  })
+
+  it('re-waits for a stale successful private relay response before retrying', async () => {
+    const expectedReleaseSha = 'b'.repeat(40)
+    const staleReleaseSha = 'a'.repeat(40)
+    const stale = new Response('{"ac":[]}', {
+      status: 200,
+      headers: { 'X-LiveTrafficStan-Release': staleReleaseSha },
+    })
+    const current = new Response('{"ac":[]}', {
+      status: 200,
+      headers: { 'X-LiveTrafficStan-Release': expectedReleaseSha },
+    })
+    const waitForRelease = vi.fn()
+    const fetchRelay = vi.fn()
+      .mockResolvedValueOnce(stale)
+      .mockResolvedValueOnce(current)
+
+    await expect(fetchPrivateRelayWithRetry({
+      fetchRelay,
+      expectedReleaseSha,
+      waitForRelease,
+    })).resolves.toBe(current)
+
+    expect(stale.bodyUsed).toBe(true)
+    expect(waitForRelease).toHaveBeenCalledTimes(1)
+    expect(fetchRelay).toHaveBeenCalledTimes(2)
+  })
+
+  it('fails after one stale private relay release retry', async () => {
+    const expectedReleaseSha = 'b'.repeat(40)
+    const staleReleaseSha = 'a'.repeat(40)
+    const stale = () => new Response(null, {
+      status: 200,
+      headers: { 'X-LiveTrafficStan-Release': staleReleaseSha },
+    })
+    const waitForRelease = vi.fn()
+    const fetchRelay = vi.fn()
+      .mockResolvedValueOnce(stale())
+      .mockResolvedValueOnce(stale())
+
+    await expect(fetchPrivateRelayWithRetry({
+      fetchRelay,
+      expectedReleaseSha,
+      waitForRelease,
+    })).rejects.toThrow(formatWorkerReleaseMismatch({
+      expectedReleaseSha,
+      observedReleaseSha: staleReleaseSha,
+      target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+      status: 200,
+    }))
+
+    expect(waitForRelease).toHaveBeenCalledTimes(1)
+    expect(fetchRelay).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([undefined, 'not-a-release-sha'])(
+    'does not retry private relay admission with a missing or malformed release SHA: %s',
+    async (observedReleaseSha) => {
+      const expectedReleaseSha = 'b'.repeat(40)
+      const headers = {
+        'Cache-Control': 'no-store',
+        'Retry-After': '1',
+        'X-LiveTrafficStan-Relay-Status': 'admission',
+      }
+      if (observedReleaseSha) {
+        headers['X-LiveTrafficStan-Release'] = observedReleaseSha
+      }
+      const fetchRelay = vi.fn(async () => new Response(null, {
+        status: 503,
+        headers,
+      }))
+      const waitForRelease = vi.fn()
+
+      await expect(fetchPrivateRelayWithRetry({
+        fetchRelay,
+        expectedReleaseSha,
+        waitForRelease,
+      })).rejects.toThrow(
+        'Private aircraft relay admission release SHA is missing or malformed',
+      )
+
+      expect(fetchRelay).toHaveBeenCalledTimes(1)
+      expect(waitForRelease).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([
+    [undefined, 'Private aircraft relay returned 503 without numeric Retry-After'],
+    ['later', 'Private aircraft relay returned 503 without numeric Retry-After'],
+    ['0', 'Private aircraft relay returned an unsafe Retry-After: 0 seconds'],
+    ['31', 'Private aircraft relay returned an unsafe Retry-After: 31 seconds'],
+  ])(
+    'preserves Retry-After safeguards for stale private relay admission: %s',
+    async (retryAfter, expectedError) => {
+      const expectedReleaseSha = 'b'.repeat(40)
+      const headers = {
+        'Cache-Control': 'no-store',
+        'X-LiveTrafficStan-Release': 'a'.repeat(40),
+        'X-LiveTrafficStan-Relay-Status': 'admission',
+      }
+      if (retryAfter !== undefined) headers['Retry-After'] = retryAfter
+      const fetchRelay = vi.fn(async () => new Response(null, {
+        status: 503,
+        headers,
+      }))
+      const waitForRelease = vi.fn()
+      const wait = vi.fn()
+
+      await expect(fetchPrivateRelayWithRetry({
+        fetchRelay,
+        expectedReleaseSha,
+        waitForRelease,
+        wait,
+      })).rejects.toThrow(expectedError)
+
+      expect(fetchRelay).toHaveBeenCalledTimes(1)
+      expect(waitForRelease).not.toHaveBeenCalled()
+      expect(wait).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each([undefined, 'not-a-release-sha'])(
+    'does not retry a successful private relay response with a missing or malformed release SHA: %s',
+    async (observedReleaseSha) => {
+      const expectedReleaseSha = 'b'.repeat(40)
+      const headers = {}
+      if (observedReleaseSha) {
+        headers['X-LiveTrafficStan-Release'] = observedReleaseSha
+      }
+      const response = new Response('stale', { status: 200, headers })
+      const fetchRelay = vi.fn(async () => response)
+      const waitForRelease = vi.fn()
+
+      await expect(fetchPrivateRelayWithRetry({
+        fetchRelay,
+        expectedReleaseSha,
+        waitForRelease,
+      })).rejects.toThrow(formatWorkerReleaseMismatch({
+        expectedReleaseSha,
+        observedReleaseSha: observedReleaseSha ?? null,
+        target: '/api/aircraft/v2/point/{lat}/{lon}/{radiusNm}',
+        status: 200,
+      }))
+
+      expect(response.bodyUsed).toBe(true)
+      expect(fetchRelay).toHaveBeenCalledTimes(1)
+      expect(waitForRelease).not.toHaveBeenCalled()
+    },
+  )
 
   it('fails closed when private relay admission never clears', async () => {
     const expectedReleaseSha = 'b'.repeat(40)

@@ -15,8 +15,20 @@ on:
         description: Cloudflare Worker version ID to restore
         required: true
         type: string
+      target_index_sha256:
+        description: Optional target index.html SHA-256 receipt; checked against version metadata when available
+        required: false
+        type: string
+      target_sw_sha256:
+        description: Optional target sw.js SHA-256 receipt; checked against version metadata when available
+        required: false
+        type: string
+      target_release_timestamp:
+        description: Exact VITE_RELEASE_TIMESTAMP from the target deployment receipt
+        required: false
+        type: string
       deployment_url:
-        description: Exact public production URL to smoke after rollback
+        description: Canonical public production URL; must be https://trackstan.xyz
         required: true
         type: string
       artifact:
@@ -33,18 +45,16 @@ on:
         default: false
         type: boolean
       aircraft_delivery:
-        description: Aircraft delivery path used by the target version
+        description: Required mode, also checked against the selected Worker version
         required: true
-        default: worker-proxy
+        default: oci-private-relay
         type: choice
         options:
-          - worker-proxy
           - oci-private-relay
-          - adsb-lol-direct
       aircraft_endpoint_explicit:
-        description: Whether the target build explicitly set VITE_AIRCRAFT_ENDPOINT
+        description: Confirm the target build explicitly set VITE_AIRCRAFT_ENDPOINT
         required: true
-        default: true
+        default: false
         type: boolean
       flight_route_enabled:
         description: Flight-route build flag used by the target version
@@ -77,7 +87,7 @@ jobs:
     timeout-minutes: 20
     environment:
       name: production
-      url: ${{ inputs.deployment_url }}
+      url: https://trackstan.xyz
     env:
       WRANGLER_SEND_METRICS: false
 
@@ -90,6 +100,9 @@ jobs:
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           TARGET_SHA: ${{ inputs.target_sha }}
           TARGET_VERSION_ID: ${{ inputs.target_version_id }}
+          TARGET_INDEX_SHA256: ${{ inputs.target_index_sha256 }}
+          TARGET_SW_SHA256: ${{ inputs.target_sw_sha256 }}
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
         run: |
           if [[ "$GITHUB_REF" != "refs/heads/main" ]]; then
             echo "Production rollbacks must use the main workflow." >&2
@@ -107,12 +120,29 @@ jobs:
             echo "The target Cloudflare version ID is invalid." >&2
             exit 1
           fi
-          if [[ ! "$DEPLOYMENT_URL" =~ ^https://[A-Za-z0-9.-]+/?$ ]]; then
-            echo "The deployment URL must be an HTTPS origin without a path." >&2
+          if [[ -n "$TARGET_INDEX_SHA256" || -n "$TARGET_SW_SHA256" ]]; then
+            if [[ ! "$TARGET_INDEX_SHA256" =~ ^[0-9a-f]{64}$ || ! "$TARGET_SW_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Both target Static Asset SHA-256 values must be supplied together." >&2
+              exit 1
+            fi
+          fi
+          if [[ -n "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            if ! normalized_timestamp="$(date -u -d "$TARGET_RELEASE_TIMESTAMP" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" ||
+              [[ "$normalized_timestamp" != "$TARGET_RELEASE_TIMESTAMP" ]]; then
+              echo "The target release timestamp must be a canonical UTC timestamp." >&2
+              exit 1
+            fi
+          fi
+          if [[ "$DEPLOYMENT_URL" != "https://trackstan.xyz" ]]; then
+            echo "Rollback smoke must use the canonical https://trackstan.xyz origin." >&2
             exit 1
           fi
-          if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" && "$AIRCRAFT_DELIVERY" != "worker-proxy" ]]; then
-            echo "An implicit aircraft endpoint is valid only for worker-proxy targets." >&2
+          if [[ "$AIRCRAFT_DELIVERY" != "oci-private-relay" ]]; then
+            echo "Production rollback supports only the private OCI relay delivery mode." >&2
+            exit 1
+          fi
+          if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" != "true" ]]; then
+            echo "Rollback requires explicit confirmation that the target build set its aircraft endpoint." >&2
             exit 1
           fi
 
@@ -141,10 +171,15 @@ jobs:
           cp scripts/smoke-policy.mjs "$RUNNER_TEMP/smoke-policy.mjs"
           cp scripts/resolve-orbital-version-state.mjs "$RUNNER_TEMP/resolve-orbital-version-state.mjs"
           cp scripts/resolve-starlink-version-state.mjs "$RUNNER_TEMP/resolve-starlink-version-state.mjs"
+          cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"
+          cp scripts/resolve-wrangler-version-tag.mjs "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs"
+          cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
+          cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"
+          cp scripts/resolve-target-static-asset-identity.mjs "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"
+          cp scripts/verify-target-aircraft-delivery.mjs "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"
+          cp scripts/prepare-rollback-trigger-config.mjs "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"
           cp scripts/prepare-orbital-rollback-config.mjs "$RUNNER_TEMP/prepare-orbital-rollback-config.mjs"
           cp scripts/prepare-production-secrets.mjs "$RUNNER_TEMP/prepare-production-secrets.mjs"
-          cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"
-          cp infra/cloudflare/triggers/orbital-disabled.jsonc "$RUNNER_TEMP/orbital-disabled.jsonc"
           git checkout --detach "$TARGET_SHA"
           test "$(git rev-parse HEAD)" = "$TARGET_SHA"
 
@@ -183,19 +218,96 @@ jobs:
             node "$RUNNER_TEMP/resolve-starlink-version-state.mjs" \
               "$RUNNER_TEMP/target-version.json"
           )"
-          echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
-          echo "starlink_enabled=$starlink_enabled" >> "$GITHUB_OUTPUT"
+          orbital_source="$(
+            node "$RUNNER_TEMP/resolve-orbital-version-state.mjs" \
+              "$RUNNER_TEMP/target-version.json" source
+          )"
+          {
+            echo "enabled=$enabled"
+            echo "starlink_enabled=$starlink_enabled"
+            echo "source=$orbital_source"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Verify target aircraft delivery mode
+        run: >-
+          node "$RUNNER_TEMP/verify-target-aircraft-delivery.mjs"
+          "$RUNNER_TEMP/target-version.json"
+
+      - name: Resolve target object-sharing state
+        id: target-object-sharing
+        run: >-
+          node "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
+          "$RUNNER_TEMP/target-version.json"
+          "$GITHUB_OUTPUT"
+
+      - name: Prepare target Cron config
+        run: >-
+          node "$RUNNER_TEMP/prepare-rollback-trigger-config.mjs"
+          --output "$RUNNER_TEMP/target-cron.jsonc"
+          --orbital-enabled "${{ steps.target-orbital.outputs.enabled }}"
+          --orbital-source "${{ steps.target-orbital.outputs.source }}"
+          --object-shares-database-id "${{ steps.target-object-sharing.outputs.database-id }}"
+
+      - name: Verify target version release SHA
+        env:
+          TARGET_SHA: ${{ inputs.target_sha }}
+        run: >-
+          node "$RUNNER_TEMP/resolve-target-release-sha.mjs"
+          "$RUNNER_TEMP/target-version.json"
+          "$TARGET_SHA"
+
+      - name: Resolve target Static Asset identity
+        id: target-asset-identity
+        env:
+          TARGET_INDEX_SHA256: ${{ inputs.target_index_sha256 }}
+          TARGET_SW_SHA256: ${{ inputs.target_sw_sha256 }}
+          TARGET_RELEASE_TIMESTAMP: ${{ inputs.target_release_timestamp }}
+        run: >-
+          node "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs"
+          "$RUNNER_TEMP/target-version.json"
+          "$TARGET_INDEX_SHA256"
+          "$TARGET_SW_SHA256"
+          "$TARGET_RELEASE_TIMESTAMP"
+          "$GITHUB_OUTPUT"
+
+      - name: Validate compatible target build inputs
+        if: steps.target-orbital.outputs.enabled == 'false' && steps.target-asset-identity.outputs.identity-mode == 'recorded'
+        env:
+          TARGET_RELEASE_TIMESTAMP: ${{ steps.target-asset-identity.outputs.release-timestamp }}
+        run: |
+          if [[ -z "$TARGET_RELEASE_TIMESTAMP" ]]; then
+            echo "A compatible redeploy with recorded hashes requires the target release timestamp." >&2
+            exit 1
+          fi
+
+      - name: Resolve rollback build timestamp
+        id: rollback-build
+        env:
+          TARGET_RELEASE_TIMESTAMP: ${{ steps.target-asset-identity.outputs.release-timestamp }}
+        run: |
+          release_timestamp="$TARGET_RELEASE_TIMESTAMP"
+          if [[ -z "$release_timestamp" ]]; then
+            release_timestamp="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
+          fi
+          if ! normalized_timestamp="$(date -u -d "$release_timestamp" +'%Y-%m-%dT%H:%M:%SZ' 2>/dev/null)" ||
+            [[ "$normalized_timestamp" != "$release_timestamp" ]]; then
+            echo "The compatible rollback release timestamp is invalid." >&2
+            exit 1
+          fi
+          echo "release-timestamp=$release_timestamp" >> "$GITHUB_OUTPUT"
 
       - name: Build target application
         if: inputs.artifact == 'application'
         env:
           VITE_RELEASE_SHA: ${{ inputs.target_sha }}
-          AIRCRAFT_ENDPOINT: ${{ inputs.aircraft_delivery == 'adsb-lol-direct' && 'https://api.adsb.lol' || '/api/aircraft' }}
+          AIRCRAFT_ENDPOINT: /api/aircraft
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
           MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
           AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}
+          VITE_RELEASE_TIMESTAMP: ${{ steps.rollback-build.outputs.release-timestamp }}
         run: |
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" == "true" ]]; then
             export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"
@@ -212,19 +324,20 @@ jobs:
             echo "Target source does not support airport boards." >&2
             exit 1
           fi
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           npm run build
 
       - name: Build target PWA retirement artifact
         if: inputs.artifact == 'pwa-retirement'
         env:
           VITE_RELEASE_SHA: ${{ inputs.target_sha }}
-          AIRCRAFT_ENDPOINT: ${{ inputs.aircraft_delivery == 'adsb-lol-direct' && 'https://api.adsb.lol' || '/api/aircraft' }}
+          AIRCRAFT_ENDPOINT: /api/aircraft
           AIRCRAFT_ENDPOINT_EXPLICIT: ${{ inputs.aircraft_endpoint_explicit }}
           VITE_AIRCRAFT_PHOTO_ENABLED: ${{ inputs.aircraft_photo_enabled }}
           VITE_FLIGHT_ROUTE_ENABLED: ${{ inputs.flight_route_enabled }}
           MARINE_ENABLED: ${{ inputs.marine_supplement_enabled }}
           AIRPORT_BOARDS_ENABLED: ${{ inputs.airport_boards_enabled }}
+          VITE_OBJECT_SHARING_ENABLED: ${{ steps.target-object-sharing.outputs.enabled }}
+          VITE_RELEASE_TIMESTAMP: ${{ steps.rollback-build.outputs.release-timestamp }}
         run: |
           if [[ "$AIRCRAFT_ENDPOINT_EXPLICIT" == "true" ]]; then
             export VITE_AIRCRAFT_ENDPOINT="$AIRCRAFT_ENDPOINT"
@@ -241,11 +354,30 @@ jobs:
             echo "Target source does not support airport boards." >&2
             exit 1
           fi
-          export VITE_RELEASE_TIMESTAMP="$(date -u +'%Y-%m-%dT%H:%M:%SZ')"
           npm run build:pwa-retire
 
       - name: Check exact rollback bundle
         run: npm run check:deploy
+
+      - name: Capture compatible rollback Static Asset hashes
+        id: compatible-assets
+        if: steps.target-orbital.outputs.enabled == 'false'
+        run: |
+          echo "index-sha256=$(sha256sum dist/index.html | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "sw-sha256=$(sha256sum dist/sw.js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: Verify compatible rollback build against receipt
+        if: steps.target-orbital.outputs.enabled == 'false' && steps.target-asset-identity.outputs.identity-mode == 'recorded'
+        env:
+          TARGET_INDEX_SHA256: ${{ steps.target-asset-identity.outputs.index-sha256 }}
+          TARGET_SW_SHA256: ${{ steps.target-asset-identity.outputs.sw-sha256 }}
+        run: |
+          index_sha256="$(sha256sum dist/index.html | cut -d' ' -f1)"
+          sw_sha256="$(sha256sum dist/sw.js | cut -d' ' -f1)"
+          if [[ "$index_sha256" != "$TARGET_INDEX_SHA256" || "$sw_sha256" != "$TARGET_SW_SHA256" ]]; then
+            echo "Compatible rollback build does not match the recorded target Static Asset hashes." >&2
+            exit 1
+          fi
 
       - name: Restore current smoke policy
         run: |
@@ -261,6 +393,8 @@ jobs:
           --wrapper "$RUNNER_TEMP/orbital-rollback-worker.ts"
           --marine-enabled "${{ inputs.marine_supplement_enabled }}"
           --airport-boards-enabled "${{ inputs.airport_boards_enabled }}"
+          --object-sharing-enabled "${{ steps.target-object-sharing.outputs.enabled }}"
+          --object-shares-database-id "${{ steps.target-object-sharing.outputs.database-id }}"
 
       - name: Prepare compatible rollback secrets
         if: steps.target-orbital.outputs.enabled == 'false' && (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled)
@@ -300,14 +434,18 @@ jobs:
         run: >-
           npx wrangler deploy
           --config "$RUNNER_TEMP/wrangler-rollback.jsonc"
-          --var RELEASE_SHA:$TARGET_SHA
-          --var AIRCRAFT_DELIVERY:$AIRCRAFT_DELIVERY
+          --var "RELEASE_SHA:$TARGET_SHA"
+          --var "AIRCRAFT_DELIVERY:$AIRCRAFT_DELIVERY"
           --var ORBITAL_CATALOG_ENABLED:false
           --var STARLINK_CATALOG_ENABLED:false
           --var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}
           --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
+          --var RELEASE_INDEX_SHA256:${{ steps.compatible-assets.outputs.index-sha256 }}
+          --var RELEASE_SW_SHA256:${{ steps.compatible-assets.outputs.sw-sha256 }}
+          --var RELEASE_TIMESTAMP:${{ steps.rollback-build.outputs.release-timestamp }}
           ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled) && format('--secrets-file {0}/wrangler-rollback-secrets.json', runner.temp) || '' }}
-          --message "GitHub compatible rollback to $TARGET_SHA"
+          --tag rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          --message "GitHub Actions run ${{ github.run_id }} attempt ${{ github.run_attempt }} compatible rollback to $TARGET_SHA"
 
       - name: Remove compatible rollback secrets
         if: always()
@@ -315,45 +453,132 @@ jobs:
           SECRETS_FILE: ${{ runner.temp }}/wrangler-rollback-secrets.json
         run: rm -f "$SECRETS_FILE"
 
-      - name: Restore target orbital Cron state
-        id: restore-cron
+      - name: Confirm rollback publication
+        id: publication
+        if: always() && (steps.rollback.outcome != 'skipped' || steps.compatible-deploy.outcome != 'skipped')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          ORBITAL_ENABLED: ${{ steps.target-orbital.outputs.enabled }}
+          TARGET_VERSION_ID: ${{ inputs.target_version_id }}
+          TARGET_ORBITAL_ENABLED: ${{ steps.target-orbital.outputs.enabled }}
+          ROLLBACK_RUN_TAG: rollback-${{ github.run_id }}-${{ github.run_attempt }}
+          TARGET_SHA: ${{ inputs.target_sha }}
+          INDEX_SHA256: ${{ steps.compatible-assets.outputs.index-sha256 }}
+          SERVICE_WORKER_SHA256: ${{ steps.compatible-assets.outputs.sw-sha256 }}
+          RELEASE_TIMESTAMP: ${{ steps.rollback-build.outputs.release-timestamp }}
         run: |
-          if [[ "$ORBITAL_ENABLED" == "true" ]]; then
-            config="$RUNNER_TEMP/orbital-enabled.jsonc"
+          if [[ "$TARGET_ORBITAL_ENABLED" == "true" ]]; then
+            version_id="$TARGET_VERSION_ID"
           else
-            config="$RUNNER_TEMP/orbital-disabled.jsonc"
+            npx wrangler versions list --name livetrafficstan --json \
+              > "$RUNNER_TEMP/worker-versions.json"
+            version_id="$(
+              node "$RUNNER_TEMP/resolve-wrangler-version-tag.mjs" \
+                "$RUNNER_TEMP/worker-versions.json" \
+                "$ROLLBACK_RUN_TAG"
+            )"
           fi
-          npx wrangler triggers deploy --config "$config"
+          npx wrangler deployments list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/active-deployments.json"
+          version_id="$(
+            node "$RUNNER_TEMP/resolve-active-worker-version.mjs" \
+              "$RUNNER_TEMP/active-deployments.json" \
+              "$version_id"
+          )"
+          npx wrangler versions view "$version_id" --name livetrafficstan --json \
+            > "$RUNNER_TEMP/active-version.json"
+          node "$RUNNER_TEMP/resolve-target-release-sha.mjs" \
+            "$RUNNER_TEMP/active-version.json" \
+            "$TARGET_SHA"
+          if [[ "$TARGET_ORBITAL_ENABLED" == "false" ]]; then
+            node "$RUNNER_TEMP/resolve-target-static-asset-identity.mjs" \
+              "$RUNNER_TEMP/active-version.json" \
+              "$INDEX_SHA256" \
+              "$SERVICE_WORKER_SHA256" \
+              "$RELEASE_TIMESTAMP" \
+              "$RUNNER_TEMP/active-static-asset-identity.out" \
+              --require-metadata
+          fi
+          echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
+          echo "confirmed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Restore target orbital Cron state
+        id: restore-cron
+        if: always() && steps.publication.outputs.confirmed == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          npx wrangler triggers deploy --config "$RUNNER_TEMP/target-cron.jsonc"
+
+      - name: Verify active Cloudflare version
+        id: active-version
+        if: always() && steps.restore-cron.outcome == 'success' && steps.publication.outputs.confirmed == 'true'
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          EXPECTED_VERSION_ID: ${{ steps.publication.outputs.version-id }}
+        run: |
+          npx wrangler deployments list --name livetrafficstan --json \
+            > "$RUNNER_TEMP/active-deployments.json"
+          version_id="$(
+            node "$RUNNER_TEMP/resolve-active-worker-version.mjs" \
+              "$RUNNER_TEMP/active-deployments.json" \
+              "$EXPECTED_VERSION_ID"
+          )"
+          echo "version-id=$version_id" >> "$GITHUB_OUTPUT"
 
       - name: Smoke rolled-back application
         id: smoke
+        if: always() && (steps.rollback.outcome != 'skipped' || steps.compatible-deploy.outcome != 'skipped')
+        env:
+          DEPLOYMENT_URL: https://trackstan.xyz
         run: >-
           node scripts/smoke-production.mjs
-          "${{ inputs.deployment_url }}"
+          "$DEPLOYMENT_URL"
           "${{ inputs.target_sha }}"
           "${{ inputs.aircraft_delivery }}"
           "${{ steps.target-orbital.outputs.enabled }}"
           "${{ steps.target-orbital.outputs.starlink_enabled }}"
           "${{ inputs.airport_boards_enabled }}"
+          "${{ steps.target-asset-identity.outputs.identity-mode == 'recorded' && 'recorded' || (steps.target-orbital.outputs.enabled == 'false' && 'compatible-build-unverified' || 'unverified') }}"
+          "${{ steps.target-asset-identity.outputs.index-sha256 }}"
+          "${{ steps.target-asset-identity.outputs.sw-sha256 }}"
 
       - name: Record rollback
-        if: always() && steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
+        if: always() && (steps.rollback.outcome != 'skipped' || steps.compatible-deploy.outcome != 'skipped')
         env:
-          DEPLOYMENT_URL: ${{ inputs.deployment_url }}
+          DEPLOYMENT_URL: https://trackstan.xyz
           TARGET_SHA: ${{ inputs.target_sha }}
           TARGET_VERSION_ID: ${{ inputs.target_version_id }}
+          ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || 'unverified' }}
+          PUBLICATION_CONFIRMED: ${{ steps.publication.outputs.confirmed || 'false' }}
+          CRON_RESTORE_OUTCOME: ${{ steps.restore-cron.outcome || 'skipped' }}
+          ROLLBACK_OUTCOME: ${{ steps.rollback.outcome }}
+          COMPATIBLE_DEPLOY_OUTCOME: ${{ steps.compatible-deploy.outcome }}
           SMOKE_RESULT: ${{ steps.smoke.outputs.smoke_result || 'incomplete' }}
           SMOKE_OUTCOME: ${{ steps.smoke.outcome }}
+          ASSET_IDENTITY: ${{ steps.smoke.outputs.static_asset_identity || 'unverified' }}
+          COMPATIBLE_BUILD_MATCH: ${{ steps.smoke.outputs.static_asset_compatible_build_match || 'not-applicable' }}
+          INDEX_SHA256: ${{ steps.smoke.outputs.static_asset_index_sha256 || 'unavailable' }}
+          SERVICE_WORKER_SHA256: ${{ steps.smoke.outputs.static_asset_sw_sha256 || 'unavailable' }}
+          RELEASE_TIMESTAMP: ${{ steps.compatible-deploy.outcome != 'skipped' && steps.rollback-build.outputs.release-timestamp || steps.target-asset-identity.outputs.release-timestamp || 'unverified' }}
         run: |
           {
             echo "### LiveTrafficStan production rollback"
             echo
             echo "- Target SHA: \`$TARGET_SHA\`"
-            echo "- Target Cloudflare version: \`$TARGET_VERSION_ID\`"
+            echo "- Requested target Cloudflare version: \`$TARGET_VERSION_ID\`"
+            echo "- Active Cloudflare version: \`$ACTIVE_VERSION_ID\`"
+            echo "- Rollback command: \`$ROLLBACK_OUTCOME\`"
+            echo "- Compatible deploy command: \`$COMPATIBLE_DEPLOY_OUTCOME\`"
+            echo "- Target publication confirmed: \`$PUBLICATION_CONFIRMED\`"
+            echo "- Cron restoration: \`$CRON_RESTORE_OUTCOME\`"
+            if [[ "$SMOKE_RESULT" == "passed" ]]; then
+              echo "- Target release SHA: \`$TARGET_SHA\` (verified by smoke)"
+            else
+              echo "- Target release SHA: \`$TARGET_SHA\` (smoke verification: $SMOKE_RESULT)"
+            fi
             echo "- Artifact: \`${{ inputs.artifact }}\`"
             echo "- Aircraft delivery: \`${{ inputs.aircraft_delivery }}\`"
             echo "- Aircraft endpoint explicitly set: \`${{ inputs.aircraft_endpoint_explicit }}\`"
@@ -363,6 +588,13 @@ jobs:
             echo "- Starlink catalog enabled: \`${{ steps.target-orbital.outputs.starlink_enabled }}\`"
             echo "- Airport boards enabled: \`${{ inputs.airport_boards_enabled }}\`"
             echo "- URL: $DEPLOYMENT_URL"
-            echo "- Rollback: completed"
             echo "- Smoke: $SMOKE_RESULT (step $SMOKE_OUTCOME)"
+            echo "- Release build timestamp: \`$RELEASE_TIMESTAMP\`"
+            echo "- Static Asset byte identity: \`$ASSET_IDENTITY\`"
+            echo "- Compatible rollback build match: \`$COMPATIBLE_BUILD_MATCH\`"
+            echo "- index.html SHA-256: \`$INDEX_SHA256\`"
+            echo "- sw.js SHA-256: \`$SERVICE_WORKER_SHA256\`"
+            if [[ "$ASSET_IDENTITY" == "byte-identity-unverified" ]]; then
+              echo "- Historical target has no recorded Static Asset hashes; byte identity is unverified."
+            fi
           } >> "$GITHUB_STEP_SUMMARY"

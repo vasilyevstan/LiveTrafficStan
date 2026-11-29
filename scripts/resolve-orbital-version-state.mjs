@@ -1,9 +1,15 @@
 import { readFile } from 'node:fs/promises'
 
 const inputPath = process.argv[2]
-if (!inputPath || process.argv.length !== 3) {
+const requestedOutput = process.argv[3] ?? 'enabled'
+if (
+  !inputPath ||
+  process.argv.length > 4 ||
+  !['enabled', 'source'].includes(requestedOutput)
+) {
   throw new Error(
-    'Usage: node scripts/resolve-orbital-version-state.mjs <version.json>',
+    'Usage: node scripts/resolve-orbital-version-state.mjs ' +
+      '<version.json> [enabled|source]',
   )
 }
 
@@ -16,10 +22,25 @@ if (!Array.isArray(bindings)) {
 const namedBindings = (name) =>
   bindings.filter((binding) => binding?.name === name)
 
+const sourceBindings = namedBindings('ORBITAL_CATALOG_SOURCE')
+if (sourceBindings.length > 1) {
+  throw new Error('Cloudflare version has duplicate orbital source bindings')
+}
+let orbitalSource = 'celestrak'
+if (sourceBindings.length === 1) {
+  const source = sourceBindings[0]
+  if (
+    source.type !== 'plain_text' ||
+    !['celestrak', 'space-track'].includes(source.text)
+  ) {
+    throw new Error('Cloudflare version has an invalid orbital source')
+  }
+  orbitalSource = source.text
+}
+
 const flagBindings = namedBindings('ORBITAL_CATALOG_ENABLED')
-if (flagBindings.length === 0) {
-  console.log('false')
-} else {
+let orbitalEnabled = 'false'
+if (flagBindings.length > 0) {
   if (flagBindings.length !== 1) {
     throw new Error('Cloudflare version has duplicate orbital flags')
   }
@@ -48,5 +69,7 @@ if (flagBindings.length === 0) {
     }
   }
 
-  console.log(flag.text)
+  orbitalEnabled = flag.text
 }
+
+console.log(requestedOutput === 'source' ? orbitalSource : orbitalEnabled)

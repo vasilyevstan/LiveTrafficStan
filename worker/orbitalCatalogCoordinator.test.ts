@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   ORBITAL_CATALOG_KEY,
   ORBITAL_REFRESH_INTERVAL_MS,
+  ORBITAL_TOTAL_REFRESH_TIMEOUT_MS,
   ORBITAL_SOURCES,
   ORBITAL_UPSTREAM_TIMEOUT_MS,
   type OrbitalCatalogFetch,
@@ -19,6 +20,7 @@ import {
   STARLINK_COORDINATOR_STATE_SCHEMA_VERSION,
   OrbitalCatalogCoordinator,
   withOrbitalRefreshStatus,
+  runScheduledOrbitalCatalogRefresh,
 } from './orbitalCatalogCoordinator.js'
 import {
   STARLINK_BOOTSTRAP_GP_RETRIEVED_AT_MS,
@@ -32,6 +34,7 @@ import {
 import { SPACE_TRACK_GP_INITIAL_NOT_BEFORE_MS } from '../src/providers/orbital/spaceTrackCatalogContract.ts'
 import { SPACE_TRACK_STARLINK_KEY } from './spaceTrackCatalog.ts'
 import { SPACE_TRACK_LOGIN_URL } from './spaceTrackProtocol.ts'
+import { ORBITAL_REFRESH_STATUS_CONFIG } from '../src/config/orbitalRefreshStatusConfig.js'
 
 const nowMs = Date.parse('2026-09-28T18:45:00.000Z')
 
@@ -418,6 +421,41 @@ const jsonResponse = (value: unknown, status = 200) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
+const refreshStatus = {
+  kind: 'status', phase: 'idle', lastStartedAtMs: nowMs,
+  nextAllowedAtMs: nowMs + ORBITAL_REFRESH_INTERVAL_MS, blockedStatus: null,
+  starlinkLastStartedAtMs: null, starlinkNextAllowedAtMs: null,
+}
+
+const statusEnvironment = (inspect: (request: Request) => Promise<Response>) => ({
+  ASSETS: { fetch: vi.fn() },
+  ORBITAL_CATALOG_ENABLED: 'true',
+  ORBITAL_CATALOG_COORDINATOR: {
+    idFromName: () => 'existing-actor', get: () => ({ fetch: inspect }),
+  },
+})
+
+const catalogHeaders = {
+  'Cache-Control': 'public, max-age=300, must-revalidate',
+  'Content-Type': 'application/json; charset=utf-8',
+  ETag: '"original-digest"',
+  Vary: 'Accept',
+  'X-Content-Type-Options': 'nosniff',
+  'X-LiveTrafficStan-Orbital-Retrieved-At': '2026-09-28T18:45:00.000Z',
+  'X-LiveTrafficStan-Served-At': '2026-09-28T18:46:00.000Z',
+  Expires: 'Mon, 28 Sep 2026 18:51:00 GMT',
+}
+
+const expectUnavailableDiagnostics = async (result: Response, original: Response) => {
+  expect(result.status).toBe(original.status)
+  expect(result.statusText).toBe(original.statusText)
+  expect(result.body).toBe(original.body)
+  const expected = new Headers(original.headers)
+  expected.set('X-LiveTrafficStan-Orbital-Refresh-State', 'unavailable')
+  expect([...result.headers]).toEqual([...expected])
+  expect(await result.text()).toBe('original catalog')
+}
+
 const sourceResponse = (url: string) => {
   const source = ORBITAL_SOURCES.find(
     (candidate) =>
@@ -543,6 +581,110 @@ describe('orbital catalog coordinator', () => {
     expect(storage.recoveryState).toBeUndefined()
     expect(fetchImpl).not.toHaveBeenCalled()
   })
+
+  it.each(['pending publication', 'failed completion'] as const)(
+    'reports a stuck native refresh without releasing its committed fence: %s',
+    async (failure) => {
+      vi.useFakeTimers()
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+      const at = SPACE_TRACK_GP_INITIAL_NOT_BEFORE_MS + ORBITAL_REFRESH_INTERVAL_MS
+      vi.setSystemTime(at)
+      const storage = new FakeStorage()
+      storage.failOutcomeWrite = failure === 'failed completion'
+      const previousOutcome = previousChildFailure(at)
+      storage.values.set(ORBITAL_COORDINATOR_LAST_OUTCOME_KEY, previousOutcome)
+      const catalog = new MemoryKv()
+      let markPublicationStarted = () => {}
+      const publicationStarted = new Promise<void>((resolve) => { markPublicationStarted = resolve })
+      let releasePublication = () => {}
+      const publicationGate = new Promise<void>((resolve) => { releasePublication = resolve })
+      const put = vi.spyOn(catalog, 'put').mockImplementation(async (key, value) => {
+        markPublicationStarted()
+        if (failure === 'pending publication') await publicationGate
+        catalog.values.set(key, value)
+      })
+      const native = starlinkGpRecords.map((record) => ({
+        ...record,
+        OBJECT_NAME: `STARLINK-${record.NORAD_CAT_ID}`,
+        OBJECT_TYPE: 'PAYLOAD',
+        EPOCH: new Date(at - 60_000).toISOString().replace('Z', ''),
+        DECAY_DATE: null,
+      }))
+      const fetchImpl = vi.fn(async (input: RequestInfo | URL) => String(input) === SPACE_TRACK_LOGIN_URL
+        ? new Response('""', { headers: { 'Set-Cookie': 'session=private; Path=/; Secure' } })
+        : Response.json(native))
+      vi.stubGlobal('fetch', fetchImpl)
+      const first = createCoordinator(storage, catalog, true, 'space-track').fetch(request())
+      await publicationStarted
+      if (failure === 'failed completion') {
+        expect((await first).status).toBe(503)
+      }
+      const fence = structuredClone(storage.state)
+      const starlinkFence = structuredClone(storage.starlinkState)
+      expect(fence).toMatchObject({
+        attemptId: `${at}:1`, attemptSequence: 1,
+        lastStartedAtMs: at, nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+      })
+      for (const elapsed of [
+        ORBITAL_TOTAL_REFRESH_TIMEOUT_MS - 1,
+        ORBITAL_TOTAL_REFRESH_TIMEOUT_MS,
+        ORBITAL_REFRESH_INTERVAL_MS,
+        7 * 24 * 60 * 60_000,
+      ]) {
+        await vi.advanceTimersByTimeAsync(elapsed - (Date.now() - at))
+        const coordinator = createCoordinator(storage, catalog, true, 'space-track')
+        const environment = {
+          ASSETS: { fetch: vi.fn() }, ORBITAL_CATALOG_ENABLED: 'true',
+          ORBITAL_CATALOG_COORDINATOR: {
+            idFromName: () => 'existing-actor', get: () => coordinator,
+          },
+        }
+        const stuck = elapsed >= ORBITAL_TOTAL_REFRESH_TIMEOUT_MS
+        const response = await coordinator.fetch(request())
+        expect(response.status).toBe(stuck ? 503 : 200)
+        expect(await response.json()).toEqual(stuck ? {
+          kind: 'unavailable',
+          reason: 'Orbital refresh attempt is stuck, committed fence requires investigation',
+        } : { kind: 'not-due', nextAllowedAtMs: Number.MAX_SAFE_INTEGER })
+        if (stuck) {
+          await expect(runScheduledOrbitalCatalogRefresh(environment))
+            .rejects.toThrow('Orbital catalog refresh was unavailable')
+        } else await expect(runScheduledOrbitalCatalogRefresh(environment)).resolves.toBeUndefined()
+        const status = await coordinator.fetch(new Request(
+          `https://orbital.internal${ORBITAL_COORDINATOR_STATUS_PATH}`,
+        ))
+        expect(await status.json()).toMatchObject({
+          phase: stuck ? 'stuck' : 'in-progress',
+          lastStartedAtMs: at, nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+          lastOutcome: previousOutcome,
+        })
+        const catalogResponse = await withOrbitalRefreshStatus(
+          new Request('https://app.example/api/orbits/catalog'),
+          new Response('retained catalog', { headers: { ETag: '"retained"' } }),
+          environment,
+        )
+        expect(catalogResponse.headers.get('X-LiveTrafficStan-Orbital-Refresh-State'))
+          .toBe(stuck ? 'stuck' : 'in-progress')
+        expect(catalogResponse.status).toBe(200)
+        expect(catalogResponse.headers.get('ETag')).toBe('"retained"')
+        expect(await catalogResponse.text()).toBe('retained catalog')
+        expect(storage.state).toEqual(fence)
+        expect(storage.starlinkState).toEqual(starlinkFence)
+        expect(storage.recoveryState).toBeUndefined()
+        expect(storage.values.get(ORBITAL_COORDINATOR_LAST_OUTCOME_KEY)).toEqual(previousOutcome)
+        expect(fetchImpl).toHaveBeenCalledTimes(2)
+        expect(put).toHaveBeenCalledTimes(1)
+      }
+      expect(warning).toHaveBeenCalledWith(
+        'Orbital refresh attempt is stuck; committed fence retained',
+      )
+      if (failure === 'pending publication') {
+        releasePublication()
+        expect(await (await first).json()).toMatchObject({ kind: 'published' })
+        expect(storage.state?.attemptId).toBeNull()
+      }
+    },
+  )
 
   it('records native Starlink-only fulfillment without rewriting the curated publication fact', async () => {
     vi.useFakeTimers()
@@ -1203,7 +1345,7 @@ describe('orbital catalog coordinator', () => {
     const result = await withOrbitalRefreshStatus(
       new Request('https://app.example/api/orbits/catalog'),
       new Response(statusCode === 304 ? null : 'original', {
-        status: statusCode, headers: { ETag: '"original-digest"' },
+        status: statusCode, headers: catalogHeaders,
       }),
       {
         ASSETS: { fetch: vi.fn() },
@@ -1214,7 +1356,9 @@ describe('orbital catalog coordinator', () => {
       },
     )
     expect(result.status).toBe(statusCode)
-    expect(result.headers.get('etag')).toBe('"original-digest"')
+    for (const [name, value] of new Headers(catalogHeaders)) {
+      expect(result.headers.get(name)).toBe(value)
+    }
     expect(result.headers.get('x-livetrafficstan-orbital-refresh-state')).toBe('blocked')
     expect(result.headers.get('x-livetrafficstan-orbital-refresh-blocked-status')).toBe('403')
     expect(result.headers.get('x-livetrafficstan-orbital-refresh-recovery-state')).toBe('blocked')
@@ -1222,6 +1366,169 @@ describe('orbital catalog coordinator', () => {
     expect(await result.text()).toBe(statusCode === 304 ? '' : 'original')
     expect(identity).toHaveBeenCalledWith(ORBITAL_COORDINATOR_OBJECT_NAME)
     expect(inspect).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([400, 404, 405])('skips diagnostics for rejected catalog status %i', async (status) => {
+    const inspect = vi.fn()
+    const environment = statusEnvironment(inspect)
+    const identity = vi.spyOn(environment.ORBITAL_CATALOG_COORDINATOR, 'idFromName')
+    const get = vi.spyOn(environment.ORBITAL_CATALOG_COORDINATOR, 'get')
+    const original = new Response('rejected', { status, headers: { 'Cache-Control': 'no-store' } })
+    const result = await withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog?unsupported=true'),
+      original, environment,
+    )
+    expect(result).toBe(original)
+    expect(identity).not.toHaveBeenCalled()
+    expect(get).not.toHaveBeenCalled()
+    expect(inspect).not.toHaveBeenCalled()
+    expect(result.headers.has('X-LiveTrafficStan-Orbital-Refresh-State')).toBe(false)
+  })
+
+  it('bounds an abort-ignoring status fetch and cancels its late response without waiting for cancellation', async () => {
+    vi.useFakeTimers()
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    let deliver: (response: Response) => void = () => undefined
+    const inspect = vi.fn((_input: Request) => new Promise<Response>((resolve) => {
+      deliver = resolve
+    }))
+    const request = new Request('https://app.example/api/orbits/catalog')
+    const original = new Response('original catalog', { headers: catalogHeaders })
+    let settled = false
+    const pending = withOrbitalRefreshStatus(request, original, statusEnvironment(inspect))
+      .then((result) => { settled = true; return result })
+    await vi.advanceTimersByTimeAsync(ORBITAL_REFRESH_STATUS_CONFIG.timeoutMs - 1)
+    expect(settled).toBe(false)
+    const statusRequest = inspect.mock.calls[0]![0]
+    expect(statusRequest.signal.aborted).toBe(false)
+    await vi.advanceTimersByTimeAsync(1)
+    await expectUnavailableDiagnostics(await pending, original)
+    expect(statusRequest.signal.aborted).toBe(true)
+    expect(request.signal.aborted).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    const cancel = vi.fn(() => new Promise<void>(() => undefined))
+    deliver(new Response(new ReadableStream({ cancel }), {
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    await vi.advanceTimersByTimeAsync(0)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(warning).toHaveBeenCalledTimes(1)
+  })
+
+  it('uses the same deadline for a delayed response and hanging body without awaiting a hanging cancel', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const cancel = vi.fn(() => new Promise<void>(() => undefined))
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new TextEncoder().encode('{"kind":"status"')) },
+      cancel,
+    })
+    const inspect = vi.fn((_input: Request) => new Promise<Response>((resolve) => {
+      setTimeout(() => resolve(new Response(body, {
+        headers: { 'Content-Type': 'application/json' },
+      })), ORBITAL_REFRESH_STATUS_CONFIG.timeoutMs - 100)
+    }))
+    const original = new Response('original catalog', { headers: catalogHeaders })
+    let settled = false
+    const pending = withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog'), original, statusEnvironment(inspect),
+    ).then((result) => { settled = true; return result })
+    await vi.advanceTimersByTimeAsync(ORBITAL_REFRESH_STATUS_CONFIG.timeoutMs - 1)
+    expect(settled).toBe(false)
+    expect(body.locked).toBe(true)
+    await vi.advanceTimersByTimeAsync(1)
+    await expectUnavailableDiagnostics(await pending, original)
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(body.locked).toBe(false)
+    expect(inspect.mock.calls[0]![0].signal.aborted).toBe(true)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each(['fetch', 'body'])('respects the client abort while waiting for status %s', async (stage) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const cancel = vi.fn(() => new Promise<void>(() => undefined))
+    const inspect = vi.fn(async (_input: Request) => stage === 'fetch'
+      ? new Promise<Response>(() => undefined)
+      : new Response(new ReadableStream({ cancel }), {
+        headers: { 'Content-Type': 'application/json' },
+      }))
+    const controller = new AbortController()
+    const reason = new Error('Client canceled catalog request')
+    const original = new Response('original catalog', { headers: catalogHeaders })
+    const pending = withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog', { signal: controller.signal }),
+      original, statusEnvironment(inspect),
+    )
+    await vi.advanceTimersByTimeAsync(0)
+    controller.abort(reason)
+    await expectUnavailableDiagnostics(await pending, original)
+    const statusRequest = inspect.mock.calls[0]![0]
+    expect(statusRequest.signal.aborted).toBe(true)
+    expect(statusRequest.signal.reason).toBe(reason)
+    expect(cancel).toHaveBeenCalledTimes(stage === 'body' ? 1 : 0)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('does not consult the actor when the catalog request is already aborted', async () => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const inspect = vi.fn()
+    const controller = new AbortController()
+    controller.abort()
+    const original = new Response('original catalog', { headers: catalogHeaders })
+    const result = await withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog', { signal: controller.signal }),
+      original, statusEnvironment(inspect),
+    )
+    await expectUnavailableDiagnostics(result, original)
+    expect(inspect).not.toHaveBeenCalled()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([
+    ['fetch rejection', async () => { throw new Error('Actor unavailable') }],
+    ['HTTP rejection', async () => new Response('unavailable', { status: 503 })],
+    ['non-JSON body', async () => new Response('not JSON')],
+    ['non-JSON body with hanging cancellation', async () => new Response(new ReadableStream({
+      cancel: () => new Promise<void>(() => undefined),
+    }))],
+    ['invalid JSON', async () => new Response('{', { headers: { 'Content-Type': 'application/json' } })],
+    ['malformed status', async () => jsonResponse({ ...refreshStatus, phase: 'unknown' })],
+    ['malformed outcome', async () => jsonResponse({ ...refreshStatus, lastOutcome: { kind: 'failed' } })],
+    ['oversized body declaration', async () => new Response('{}', {
+      headers: { 'Content-Type': 'application/json', 'Content-Length': '999999' },
+    })],
+  ] as const)('falls back to only an unavailable-diagnostics marker on %s', async (_label, inspect) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const original = new Response('original catalog', { headers: catalogHeaders })
+    const result = await withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog'), original, statusEnvironment(inspect),
+    )
+    await expectUnavailableDiagnostics(result, original)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it.each([304, 503])('keeps catalog status %i distinct from unavailable diagnostics on a status timeout', async (status) => {
+    vi.useFakeTimers()
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const original = new Response(status === 304 ? null : 'Orbital catalog unavailable', {
+      status, headers: { ...catalogHeaders, 'Retry-After': '300' },
+    })
+    const pending = withOrbitalRefreshStatus(
+      new Request('https://app.example/api/orbits/catalog'),
+      original, statusEnvironment(async () => new Promise<Response>(() => undefined)),
+    )
+    await vi.advanceTimersByTimeAsync(ORBITAL_REFRESH_STATUS_CONFIG.timeoutMs)
+    const result = await pending
+    expect(result.status).toBe(status)
+    const expected = new Headers(original.headers)
+    expected.set('X-LiveTrafficStan-Orbital-Refresh-State', 'unavailable')
+    expect([...result.headers]).toEqual([...expected])
+    expect(result.body).toBe(original.body)
+    expect(await result.text()).toBe(status === 304 ? '' : 'Orbital catalog unavailable')
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it.each([
@@ -1591,9 +1898,10 @@ describe('orbital catalog coordinator', () => {
 
     vi.setSystemTime(nowMs + ORBITAL_REFRESH_INTERVAL_MS)
     const duplicate = await coordinator.fetch(request())
+    expect(duplicate.status).toBe(503)
     expect(await duplicate.json()).toEqual({
-      kind: 'not-due',
-      nextAllowedAtMs: Number.MAX_SAFE_INTEGER,
+      kind: 'unavailable',
+      reason: 'Orbital refresh attempt is stuck, committed fence requires investigation',
     })
     expect(fetchImpl).toHaveBeenCalledTimes(1)
   })

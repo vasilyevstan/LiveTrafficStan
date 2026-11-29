@@ -961,7 +961,7 @@ describe('OrbitalController', () => {
     controller.stop()
   })
 
-  it('coalesces obsolete predictions and ignores their failures', async () => {
+  it('coalesces obsolete predictions and ignores their successes and failures', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(Date.parse('2026-09-28T18:46:00.000Z'))
     const worker = new FakeWorker()
@@ -979,7 +979,7 @@ describe('OrbitalController', () => {
     controller.setEnabled(true)
     await flush()
     const loadMessage = worker.messages[0]
-    if (loadMessage.type !== 'load-catalog') return
+    if (loadMessage?.type !== 'load-catalog') throw Error('Expected catalog load')
     worker.emit({
       type: 'catalog-loaded',
       catalogRevision: loadMessage.catalogRevision,
@@ -988,7 +988,7 @@ describe('OrbitalController', () => {
     const firstPrediction = worker.messages.find(
       (message) => message.type === 'prediction',
     )
-    if (firstPrediction?.type !== 'prediction') return
+    if (firstPrediction?.type !== 'prediction') throw Error('Expected first prediction request')
 
     controller.setViewport({
       kind: 'local',
@@ -1035,7 +1035,32 @@ describe('OrbitalController', () => {
     expect(predictions).toHaveLength(3)
     expect(states.at(-1)?.phase).not.toBe('unavailable')
     const latestPrediction = predictions[2]
-    if (latestPrediction?.type !== 'prediction') return
+    if (latestPrediction?.type !== 'prediction') throw Error('Expected latest prediction request')
+    expect(latestPrediction.requestId).not.toBe(firstPrediction.requestId)
+    const supersededPrediction = queuedPredictions[1]
+    expect(supersededPrediction).toBeDefined()
+    expect(supersededPrediction?.type).toBe('prediction')
+    if (supersededPrediction?.type !== 'prediction') throw Error('Expected superseded prediction request')
+    const pendingState = states.at(-1)
+    const pendingStateCount = states.length
+    worker.emit({
+      type: 'prediction',
+      catalogRevision: supersededPrediction.catalogRevision,
+      requestId: supersededPrediction.requestId,
+      prediction: {
+        mode: 'world',
+        results: [],
+        totalResults: 0,
+        inViewCount: 0,
+        futureCrossingCount: 0,
+        trackSegments: [],
+        message: 'obsolete prediction succeeded',
+      },
+    })
+    expect(states).toHaveLength(pendingStateCount)
+    expect(states.at(-1)).toBe(pendingState)
+    expect(states.at(-1)?.phase).not.toBe('unavailable')
+    expect(worker.terminated).toBe(false)
     worker.emit({
       type: 'prediction',
       catalogRevision: latestPrediction.catalogRevision,
@@ -1050,6 +1075,7 @@ describe('OrbitalController', () => {
       },
     })
     expect(states.at(-1)?.prediction).toMatchObject({
+      mode: 'local',
       filtersSignature: orbitalFiltersSignature(
         DEFAULT_ORBITAL_DISCOVERY_FILTERS,
       ),

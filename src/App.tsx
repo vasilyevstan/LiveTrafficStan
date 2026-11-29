@@ -919,6 +919,9 @@ function App({ objectShareStartup }: { objectShareStartup?: ObjectShareStartup }
     currentAssessment,
     APP_CONFIG.map.maximumViewportRadiusKm,
   )
+  const marineViewportIneligible =
+    !capturedViewActive &&
+    currentTrafficViewports.eligibility === 'ineligible'
   const trafficPauseNotice = currentAssessment?.kind === 'ineligible'
     ? { ...currentAssessment, aircraftPaused: true }
     : currentAssessment?.kind === 'eligible' && !currentTrafficViewports.marine
@@ -985,7 +988,12 @@ function App({ objectShareStartup }: { objectShareStartup?: ObjectShareStartup }
     [activeMarineViewport],
   )
   const aircraftResult = useAircraftTraffic(aircraftTrafficQuery, APP_CONFIG.aircraft, Boolean(capturedOrbitalView && !capturedLocalTraffic))
-  const marineResult = useMarineTraffic(marineTrafficQuery, APP_CONFIG.marine, Boolean(capturedOrbitalView && !capturedLocalTraffic))
+  const marineResult = useMarineTraffic(
+    marineTrafficQuery,
+    APP_CONFIG.marine,
+    Boolean(capturedOrbitalView && !capturedLocalTraffic),
+    marineViewportIneligible,
+  )
   const liveViewportAircraft = useMemo(
     () =>
       activeAircraftViewport
