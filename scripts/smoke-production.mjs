@@ -165,7 +165,14 @@ const remoteBytes = async (
     if (delayMs > 0) {
       await new Promise((resolve) => setTimeout(resolve, delayMs))
     }
-    response = await fetchWithTimeout(new URL(pathname, baseUrl))
+    response = await fetchWithTimeout(new URL(pathname, baseUrl), {
+      redirect: 'manual',
+    })
+
+    if (response.status >= 300 && response.status < 400) {
+      void response.body?.cancel().catch(() => undefined)
+      throw new Error(`${pathname} redirected with HTTP ${response.status}`)
+    }
 
     if (!response.ok) {
       if (!isRetryableStaticAssetStatus(response.status)) {

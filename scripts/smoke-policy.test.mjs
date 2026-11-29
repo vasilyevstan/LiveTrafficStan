@@ -853,6 +853,15 @@ describe('production smoke policy', () => {
       "const remoteIndex = await remoteBytes('/', localIndex, {",
     )
     expect(smokeScript).toContain(
+      "response = await fetchWithTimeout(new URL(pathname, baseUrl), {\n      redirect: 'manual',",
+    )
+    expect(smokeScript).toContain(
+      'if (response.status >= 300 && response.status < 400)',
+    )
+    expect(smokeScript).toContain(
+      '`${pathname} redirected with HTTP ${response.status}`',
+    )
+    expect(smokeScript).toContain(
       'if (!matchBytes || sha256(bytes) === expectedHash)',
     )
   })
