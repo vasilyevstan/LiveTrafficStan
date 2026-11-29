@@ -58,19 +58,22 @@ The admission-state file remained non-empty with the same owner, group, mode,
 and 51-byte size, but its checksum changed during activation; byte identity is
 not claimed. No explicit state reset or token rotation was run.
 
-The corrected read-only Space-Track v3 response at
-**2026-11-29T14:17:33.161Z** returned HTTP 200 and release SHA
-`e4fbef103189585c34e19dc98a0179c26240beb5`. An earlier observer did not retain
-the `application/json+json` response body; the corrected observation retained
-it. The actual served snapshot was
-`curated-reference-2026-10-17-v5`, with 449 records, retrieved and published at
-`2026-11-29T14:17:28.515Z` (SHA-256
-`9cb9f08da23a5d54d17826e330febd8e776b9edac295bdd0876ed117d09e0eda`). This
-does not match the bundled v6 reference; v6 is not claimed as the live
-published snapshot. No acquisition was forced and the production smoke was not
-repeated.
+The posted read-only Space-Track v3 receipts report a v5/449 snapshot and
+digest `9cb9f08da23a5d54d17826e330febd8e776b9edac295bdd0876ed117d09e0eda`.
+The 14:17 receipt reports retrieved/published time
+`2026-11-29T14:17:28.515Z`; the later 14:49 receipt reports
+`2026-11-29T12:17:28.515Z` for the same digest. The raw bodies and headers for
+those observations could not be recovered. On e4,
+`spaceTrackSnapshotDigestInput` includes both timestamps, while the route
+copies snapshot timestamps to the published/retrieved headers and generates
+`Served-At` independently. Therefore the two timestamp claims cannot both
+describe the same snapshot digest; neither publication time is independently
+verified, and `Served-At` must not be substituted for a snapshot timestamp.
+The v5/449 values remain observer-reported; v6/443 is bundled by e4 but is not
+verified as the served snapshot. No acquisition was forced and production
+smoke was not repeated.
 
-The v5/449 reference generation matches the reference bundled by prior
+The reported v5/449 reference ID matches the reference bundled by prior
 application SHA `5832cb0fab6b5a39d172249b3ca72927615588fb`; e4 bundles
 `curated-reference-2026-10-17-v6` with 443 records. The exact e4 source traces
 the configured `17,47 * * * *` schedule through
@@ -80,26 +83,27 @@ and writes the same curated KV key served by the route. The deployment run
 checked out e4, configured `space-track`, and reported the active e4 Worker
 version. No alternate writer for this key exists in the checked repository.
 
-This still does not attribute the 14:17 v5 write to e4. The coordinator
-diagnostics below still report the 12:17 publication, and the snapshot has no
-producer release identity. The deployment did not set a Durable Object code
-update override; Cloudflare's default is deferred for up to 300 seconds, not
-the 22 minutes between deployment and observation. See
+Because the reported 14:17 publication time is unverified, there is no
+verified 14:17 v5 write to attribute. The reported snapshot has no producer
+release identity. The deployment did not set a Durable Object code update
+override; Cloudflare's default is deferred for up to 300 seconds. This does not
+establish that a new write occurred after deployment. See
 [Cloudflare's code-update behavior](https://developers.cloudflare.com/durable-objects/deployments/durable-objects-code-updates/).
 Worker observability is disabled in the deployed configuration, so the
-available evidence cannot distinguish an out-of-band writer from an unexpected
-runtime/data-path discrepancy. Do not treat the 14:47 nominal cron or a future
-timestamp alone as proof; keep the served-v6/443 criterion open until a normal
-publication and its producer are verified.
+available evidence does not establish which producer/version wrote the
+reported v5 data. Do not infer an alternate writer or a new 14:17 write from
+the timestamp discrepancy. Keep the served-v6/443 criterion open until a
+normal publication and its producer are verified.
 
-The response reported refresh state `idle`, last start
+The 14:17 observer receipt reports refresh state `idle`, last start
 `2026-11-29T12:17:26.981Z`, next allowed
 `2026-11-29T14:17:26.981Z`, and last published completion
-`2026-11-29T12:17:29.046Z`. These diagnostics predate the snapshot retrieval
-timestamp, so they do not identify the publication event for the newer
-snapshot. The configured Space-Track schedule is `17,47 * * * *`; **14:47 UTC**
-was the next nominal invocation after observation, subject to coordinator
-admission, not a confirmed next publish.
+`2026-11-29T12:17:29.046Z`. The 14:49 receipt reports the e4 coordinator's
+14:47 run as published overall, with curated publication `not-attempted` and
+Starlink publication fulfilled; next allowed was `16:47`. These diagnostic
+values are observer-reported because their raw response headers were not
+retained. The configured schedule is `17,47 * * * *`; **16:47 UTC** is only
+the next nominal admission window, not a confirmed curation publish.
 
 L2-05 remains access-blocked: deployed Cloudflare zone rules were not inspected,
 and a `403` is not evidence that protections are absent; no rate limiter was
