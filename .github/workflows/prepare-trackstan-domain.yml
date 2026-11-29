@@ -54,7 +54,7 @@ jobs:
           fi
 
       - name: Check out exact source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
@@ -76,7 +76,7 @@ jobs:
           fi
 
       - name: Use Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24
 
