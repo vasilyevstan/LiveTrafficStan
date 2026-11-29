@@ -3832,11 +3832,8 @@ page or showing **REFRESH APP**; the next reload is controlled.
 Cold-offline acceptance clears the ordinary HTTP cache before reloading. It
 proves:
 
-- CacheStorage contains only the canonical root document, five hashed Vite
-  assets, manifest, favicon, and two icons; `/index.html` is not cached because
-  production redirects it to `/`;
-- offline navigation to either `/` or `/index.html` returns the cached root
-  response rather than a redirected document;
+- CacheStorage contains only root/index, five hashed Vite assets, manifest,
+  favicon, and two icons;
 - live traffic is explicitly unavailable and basemap tiles are explicitly not
   cached;
 - the source-free fallback keeps one MapLibre canvas;
@@ -3846,6 +3843,12 @@ proves:
   the scrollable controls stay at or below 58vh at 390x844 and 390x568;
 - reconnect restores the external style in the same canvas with one shell
   cache and no unexpected runtime/console errors.
+
+The current shell generator precaches the canonical `/` document, not
+`/index.html`, because production redirects `/index.html` to `/`. On network
+failure, both navigation paths use the cached root response. An upgrade may
+retain an older `/index.html` entry in its predecessor cache; that redirected
+response is not used as the offline fallback.
 
 The A→B→A production exercise proves:
 
