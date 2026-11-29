@@ -172,6 +172,7 @@ jobs:
           cp scripts/resolve-active-worker-version.mjs "$RUNNER_TEMP/resolve-active-worker-version.mjs"
           cp scripts/resolve-object-sharing-version-state.mjs "$RUNNER_TEMP/resolve-object-sharing-version-state.mjs"
           cp scripts/resolve-target-release-sha.mjs "$RUNNER_TEMP/resolve-target-release-sha.mjs"
+          cp scripts/resolve-deploy-output-version-id.mjs "$RUNNER_TEMP/resolve-deploy-output-version-id.mjs"
           cp scripts/prepare-orbital-rollback-config.mjs "$RUNNER_TEMP/prepare-orbital-rollback-config.mjs"
           cp scripts/prepare-production-secrets.mjs "$RUNNER_TEMP/prepare-production-secrets.mjs"
           cp infra/cloudflare/triggers/orbital-enabled.jsonc "$RUNNER_TEMP/orbital-enabled.jsonc"
@@ -381,17 +382,26 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           TARGET_SHA: ${{ inputs.target_sha }}
+          WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy-output.jsonl
         run: >-
           npx wrangler deploy
           --config "$RUNNER_TEMP/wrangler-rollback.jsonc"
-          --var RELEASE_SHA:$TARGET_SHA
-          --var AIRCRAFT_DELIVERY:$AIRCRAFT_DELIVERY
+          --var "RELEASE_SHA:$TARGET_SHA"
+          --var "AIRCRAFT_DELIVERY:$AIRCRAFT_DELIVERY"
           --var ORBITAL_CATALOG_ENABLED:false
           --var STARLINK_CATALOG_ENABLED:false
           --var MARINE_SUPPLEMENT_ENABLED:${{ inputs.marine_supplement_enabled }}
           --var AIRPORT_BOARDS_ENABLED:${{ inputs.airport_boards_enabled }}
           ${{ (inputs.aircraft_delivery == 'oci-private-relay' || inputs.marine_supplement_enabled || inputs.airport_boards_enabled) && format('--secrets-file {0}/wrangler-rollback-secrets.json', runner.temp) || '' }}
           --message "GitHub compatible rollback to $TARGET_SHA"
+
+      - name: Capture compatible rollback version
+        id: compatible-version
+        if: steps.compatible-deploy.outcome == 'success'
+        run: >-
+          node "$RUNNER_TEMP/resolve-deploy-output-version-id.mjs"
+          "$RUNNER_TEMP/wrangler-deploy-output.jsonl"
+          "$GITHUB_OUTPUT"
 
       - name: Remove compatible rollback secrets
         if: always()
@@ -401,6 +411,7 @@ jobs:
 
       - name: Restore target orbital Cron state
         id: restore-cron
+        if: always() && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -418,11 +429,11 @@ jobs:
 
       - name: Verify active Cloudflare version
         id: active-version
-        if: steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
+        if: always() && steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || (steps.compatible-deploy.outcome == 'success' && steps.compatible-version.outcome == 'success'))
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          EXPECTED_VERSION_ID: ${{ steps.target-orbital.outputs.enabled == 'true' && inputs.target_version_id || '' }}
+          EXPECTED_VERSION_ID: ${{ steps.rollback.outcome == 'success' && inputs.target_version_id || steps.compatible-version.outputs.version-id }}
         run: |
           npx wrangler deployments list --name livetrafficstan --json \
             > "$RUNNER_TEMP/active-deployments.json"
@@ -435,6 +446,7 @@ jobs:
 
       - name: Smoke rolled-back application
         id: smoke
+        if: always() && steps.restore-cron.outcome == 'success' && (steps.rollback.outcome == 'success' || steps.compatible-deploy.outcome == 'success')
         run: >-
           node scripts/smoke-production.mjs
           "${{ inputs.deployment_url }}"

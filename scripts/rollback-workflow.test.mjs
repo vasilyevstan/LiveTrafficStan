@@ -189,6 +189,19 @@ describe('production rollback workflow', () => {
     expect(workflow).toContain("'compatible-build-unverified'")
     expect(workflow).toContain('node "$RUNNER_TEMP/resolve-active-worker-version.mjs"')
     expect(workflow).toContain('EXPECTED_VERSION_ID:')
+    expect(workflow).toContain('Capture compatible rollback version')
+    expect(workflow).toContain(
+      'node "$RUNNER_TEMP/resolve-deploy-output-version-id.mjs"',
+    )
+    expect(workflow).toContain(
+      'EXPECTED_VERSION_ID: ${{ steps.rollback.outcome == \'success\' && inputs.target_version_id || steps.compatible-version.outputs.version-id }}',
+    )
+    expect(workflow).toContain(
+      'if: always() && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\')',
+    )
+    expect(workflow).toContain(
+      'if: always() && steps.restore-cron.outcome == \'success\' && (steps.rollback.outcome == \'success\' || steps.compatible-deploy.outcome == \'success\')',
+    )
     expect(workflow).toContain('steps.target-object-sharing.outputs.enabled')
     expect(workflow).toContain('steps.target-object-sharing.outputs.database-id')
     expect(workflow).toContain(

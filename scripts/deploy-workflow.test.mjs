@@ -191,6 +191,19 @@ describe('production deployment workflow', () => {
       'node scripts/resolve-active-worker-version.mjs',
     )
     expect(workflow).toContain(
+      'WRANGLER_OUTPUT_FILE_PATH: ${{ runner.temp }}/wrangler-deploy-output.jsonl',
+    )
+    expect(workflow).toContain('Capture deployed Cloudflare version')
+    expect(workflow).toContain(
+      'node scripts/resolve-deploy-output-version-id.mjs',
+    )
+    expect(workflow).toContain(
+      'EXPECTED_VERSION_ID: ${{ steps.published-version.outputs.version-id }}',
+    )
+    expect(workflow).toContain(
+      'if: always() && steps.deploy.outcome == \'success\'',
+    )
+    expect(workflow).toContain(
       'ACTIVE_VERSION_ID: ${{ steps.active-version.outputs.version-id || \'unverified\' }}',
     )
     expect(workflow).toContain(
