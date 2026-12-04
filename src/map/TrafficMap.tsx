@@ -38,7 +38,7 @@ import { createLocalRulerInteraction, isRulerPlacementTap, rulerCenterIsUsable, 
 import { installLocalRulerStyle } from './localRulerStyle'
 import { installLocatedReportStyle } from './locatedReportStyle'
 import type { LocatedReportMarker } from '../domain/locatedReport'
-import { installEarthDayNightStyle, type EarthDayNightStyleState } from './earthDayNightStyle'
+import { capturedViewForcesEarthNight, installEarthDayNightStyle, type EarthDayNightStyleState } from './earthDayNightStyle'
 import type { Port } from '../domain/ports'
 import type { MapProjectionPreference } from '../domain/preferences'
 import type {
@@ -1369,7 +1369,8 @@ export function TrafficMap({
 
   const updateEarthDayNight = useCallback((map: MapLibreMap) => {
     earthDayNightRef.current = installEarthDayNightStyle(
-      map, earthTimeRef.current, themeRef.current, Boolean(capturedViewRef.current), earthDayNightRef.current,
+      map, earthTimeRef.current, themeRef.current,
+      capturedViewForcesEarthNight(capturedViewRef.current?.kind), earthDayNightRef.current,
     )
   }, [])
 

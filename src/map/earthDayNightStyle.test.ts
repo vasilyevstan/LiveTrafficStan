@@ -2,7 +2,7 @@ import type { LayerSpecification } from 'maplibre-gl'
 import { afterAll, describe, expect, it, vi } from 'vitest'
 import { EARTH_DAY_NIGHT_CONFIG } from '../config/appConfig'
 import {
-  installEarthDayNightStyle, LAYER_EARTH_NIGHT, SOURCE_EARTH_DAY_NIGHT,
+  capturedViewForcesEarthNight, installEarthDayNightStyle, LAYER_EARTH_NIGHT, SOURCE_EARTH_DAY_NIGHT,
 } from './earthDayNightStyle'
 
 const fixture = () => {
@@ -39,6 +39,16 @@ vi.stubGlobal('ImageData', class {
 afterAll(() => vi.unstubAllGlobals())
 
 describe('persistent Earth context map style', () => {
+  it('forces the world night image only for orbital captures, never the low aircraft eye', () => {
+    expect(capturedViewForcesEarthNight('orbital')).toBe(true)
+    expect(capturedViewForcesEarthNight('aircraft')).toBe(false)
+    expect(capturedViewForcesEarthNight(undefined)).toBe(false)
+    const { map, setZoom } = fixture()
+    setZoom(15)
+    expect(installEarthDayNightStyle(map, time, 'dark', capturedViewForcesEarthNight('aircraft'))).toBeUndefined()
+    expect(map.addLayer).not.toHaveBeenCalled()
+  })
+
   it('does not install or compute a source on an ordinary close map', () => {
     const { map } = fixture()
     expect(installEarthDayNightStyle(map, time, 'light', false)).toBeUndefined()
