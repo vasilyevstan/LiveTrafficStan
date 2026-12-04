@@ -4,14 +4,54 @@
 
 Decision date: **2026-09-19**
 
+### Aircraft-eye night-overlay and low-altitude release (#777, #778)
+
+On **2026-12-04**, checked [release PR #779](https://github.com/vasilyevstan/LiveTrafficStan/pull/779)
+merged `dev` head `6c77700b10f55f3c4c4c90039813b29793aa6592` into `main` with
+merge commit `7c88fb3d5aa3849b64994aa3a1801bab1757416f`, which is the running
+application/Worker source. This is the current runtime; later receipt-only
+documentation commits do not redeploy or replace it. The #771 receipt below
+remains historical.
+
+The release changes only `src/map/*` and `src/config/appConfig.ts` plus
+documentation: #777 stops the aircraft eye forcing the world-sized `earth-night`
+overlay (the land flicker), and #778 lets "View from here" take low eyes on a
+latched flat Mercator map. It introduced no provider activation, credential
+rotation, location persistence, or relay change.
+
+Canonical `push:main` validation
+[47408569015](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408569015)
+and serialized production deployment
+[47408931743](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408931743)
+passed, and the deployment kept the existing profile (`oci-private-relay`,
+Space-Track catalogs, marine supplementation, airport boards, object sharing).
+
+| Receipt field | Verified value |
+| --- | --- |
+| Active Cloudflare version | `5366c44d-cb83-45db-830f-c2e3b1239509` |
+| Prior active Cloudflare version | `1bcfad83-3844-4999-9051-00010cf55d76` |
+| Prior known-good Cloudflare version | `1bcfad83-3844-4999-9051-00010cf55d76` |
+| Prior application source | `e4fbef103189585c34e19dc98a0179c26240beb5` |
+| `index.html` SHA-256 | `584aea0063c1839be524c4b0708fd1be9f007dea2391bdae19d30b2283e7644b` |
+| `sw.js` SHA-256 | `eb285df2dd723bab5cb23ff2a9e6bc50db0c9b688ae8756b9a695b7e83f2de0c` |
+| Static Asset byte identity | `build-verified` |
+
+The in-run production smoke passed all eight groups (static assets, aircraft,
+METAR, airport boards, orbital catalog, Starlink catalog, Digitraffic REST,
+Digitraffic MQTT) and the aircraft wide-view probe passed with
+`delivery=oci-private-relay status=200`. After the run, `index.html` and
+`sw.js` fetched from `https://trackstan.xyz` matched the two hashes above.
+No relay deployment or OCI Run Command was part of this release, so no new
+relay evidence is claimed; the #771 relay receipt still describes the relay.
+Rollback target: Cloudflare version `1bcfad83-3844-4999-9051-00010cf55d76`.
+
 ### Application-review and curation follow-up release (#746, #735)
 
 On **2026-11-29**, checked [release PR #771](https://github.com/vasilyevstan/LiveTrafficStan/pull/771)
 merged `dev` head `8c932d8fb572172f5f79009a4b1ac2f6aac63dad` into `main` with
-merge commit `e4fbef103189585c34e19dc98a0179c26240beb5`, which is the running
-application/Worker source. This is the current runtime;
-later receipt-only documentation commits do not redeploy or replace it. The
-earlier #765 receipt below remains historical.
+merge commit `e4fbef103189585c34e19dc98a0179c26240beb5`, which was the running
+application/Worker source until the 2026-12-04 release above. The earlier #765
+receipt below remains historical.
 
 The release contains the twenty accepted application-review remediations from
 #747–#764 and the approved #735 curation follow-up. The bundled
