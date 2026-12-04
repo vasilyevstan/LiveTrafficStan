@@ -136,7 +136,7 @@ distinguish local fixtures, actual public behavior and running source.
 arrow beside X for a 12-character aircraft/vessel/satellite link lasting
 24 hours. A validated satellite link enables ORBITS for that session, not
 ordinary startup or saved preferences. Explicit Return retains its valid
-originating satellite. Wide Earth and View from here use a soft transition
+originating satellite. Wide Earth and orbital View from here use a soft transition
 into night, without a drawn boundary, with displayed-time/Pause agreement.
 The [soft-shading delivery receipt](https://github.com/vasilyevstan/LiveTrafficStan/issues/570)
 records that release's actual application/Worker separately from documentation

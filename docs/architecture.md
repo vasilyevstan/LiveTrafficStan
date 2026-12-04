@@ -1095,8 +1095,9 @@ Theme changes recolor the retained alpha field, without recalculating the Sun.
 Ordinary zoom fades opacity from 3.5 to 5; a captured orbital view retains it.
 The captured aircraft eye follows the ordinary rule and so hides it: one
 world-sized image is drawn on the coarse zoom-0 globe mesh, whose flat chords
-sag below the sphere, so a low eye saw the night tint clipped away by distance
-and the land flickered between dark and bright. Style replacement
+sag below the sphere, so a low eye saw the night tint drop out in
+straight-edged wedges as it moved and the land flickered between dark and
+bright. Style replacement
 rehydrates the current image/paint idempotently on the same map. No provider,
 timer, physical illumination model or new camera owner is added.
 

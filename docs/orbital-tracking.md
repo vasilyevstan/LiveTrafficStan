@@ -406,8 +406,9 @@ provides approximate surface sunlight context on the wide Earth and in
 orbital View from here. It is calculated locally from displayed time in minute
 buckets; Pause holds that time and shade together. Ordinary map shading fades
 between zoom 3.5 and 5 to avoid local-map clutter; the captured orbital view
-keeps it. The captured aircraft eye does not: its one world-sized image is
-clipped by distance on the globe mesh and made the land flicker.
+keeps it. The captured aircraft eye does not: its one world-sized image drops
+out in straight-edged wedges on the globe mesh as the eye moves and made the
+land flicker.
 The 12-degree transition is illustrative, not a physical twilight model,
 terrain-shadow, satellite eclipse/lighting or optical-visibility prediction,
 and makes no claim that a spacecraft or ground object is sunlit or visible.
