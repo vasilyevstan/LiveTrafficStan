@@ -8,6 +8,10 @@ import { nightShade, solarSubpoint } from './earthDayNight'
 export const SOURCE_EARTH_DAY_NIGHT = 'earth-day-night'
 export const LAYER_EARTH_NIGHT = 'earth-night'
 
+// The world-sized night image is only drawable from orbit; a low aircraft eye clips it by distance.
+export const capturedViewForcesEarthNight = (kind: 'orbital' | 'aircraft' | undefined): boolean =>
+  kind === 'orbital'
+
 export interface EarthDayNightStyleState {
   source: ImageSource
   shade?: Uint8ClampedArray

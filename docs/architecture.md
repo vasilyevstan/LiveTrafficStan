@@ -1092,7 +1092,11 @@ linear raster sampling avoids polygon bands, seams and a drawn terminator.
 There is no image request, canvas animation or asynchronous image callback.
 Existing displayed time supplies minute buckets, so Pause freezes the shade.
 Theme changes recolor the retained alpha field, without recalculating the Sun.
-Ordinary zoom fades opacity from 3.5 to 5; capture retains it. Style replacement
+Ordinary zoom fades opacity from 3.5 to 5; a captured orbital view retains it.
+The captured aircraft eye follows the ordinary rule and so hides it: one
+world-sized image is drawn on the coarse zoom-0 globe mesh, whose flat chords
+sag below the sphere, so a low eye saw the night tint clipped away by distance
+and the land flickered between dark and bright. Style replacement
 rehydrates the current image/paint idempotently on the same map. No provider,
 timer, physical illumination model or new camera owner is added.
 
