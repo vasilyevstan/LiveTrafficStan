@@ -362,7 +362,8 @@ The outline-free #570 refinement of `EARTH_DAY_NIGHT_CONFIG` uses
 shade image and a 12-degree solar-depression transition into night. Native
 linear sampling makes the edge soft without a drawn line or polygon bands.
 The muted tint is fully visible through map zoom 3.5 and fades to zero at
-zoom 5; View from here retains it independently of that zoom fade. Pause
+zoom 5; orbital View from here retains it independently of that zoom fade,
+while the aircraft eye follows the fade. Pause
 freezes the shade with displayed modeled time, not with a separate clock.
 
 The approximation is calculated locally and uses one persistent native image
@@ -385,12 +386,16 @@ and automatic/error exits do not restore obsolete selection.
 | `initialLookPitchDegrees` | 76 | Initial track-relative look angle from nadir. |
 | `interpolationDelayMs` | 20,000 | Display lag behind the latest report (one aircraft cadence). |
 | `maximumInterpolationGapMs` | 60,000 | A longer report gap jumps instead of gliding. |
-| `maximumDrawableGlobeZoom` | 16.55 | Largest `zoom - log2(cos(latitude))` the eye may use; MapLibre 6.10 `vertical-perspective` draws nothing beyond about 16.65. |
+| `maximumDrawableGlobeZoom` | 16.55 | Largest `zoom - log2(cos(latitude))` the eye may use on the globe projection; MapLibre 6.10 `vertical-perspective` draws nothing beyond about 16.65. An eye beyond it is drawn on `MAP_PROJECTION_CONFIG.capturedLowEyeProjection` (flat Mercator) instead. |
 
 Any finite altitude above 0 is eligible. There is no fixed altitude floor:
 the drawable zoom decides, and it depends on eye height, look pitch, canvas
-size and latitude. The hold notice and expiry reuse the aircraft `staleAfterMs` and
-`expireAfterMs`. There is no environment override.
+size and latitude. Below the globe cap the view uses
+`MAP_PROJECTION_CONFIG.capturedAircraftProjection` (`vertical-perspective`).
+Above it the view switches once to `capturedLowEyeProjection` (`mercator`) and
+stays there until Return. The view refuses only when even that cannot draw any
+entry look, at the map's maximum zoom of 22. The hold notice and expiry reuse the
+aircraft `staleAfterMs` and `expireAfterMs`. There is no environment override.
 
 ## Changing the center
 

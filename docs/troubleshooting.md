@@ -296,16 +296,19 @@ The disabled **View from here** button in aircraft details states its reason:
 - the projection is Flat, or HISTORY is active;
 - the basemap is not loaded.
 
-A low aircraft may still Return at once with "The map cannot draw a view
-this close to the ground". This is a MapLibre globe drawing limit, and it
-depends on height, latitude and window size; a narrower window or a higher
-aircraft helps. **Map display limit** mid-ride means that look direction
-cannot be drawn, so look nearer the horizon. A hold notice means no newer
+A very low aircraft, a couple of metres up, may still Return at once with "The
+map cannot draw a view this close to the ground". Low eyes normally work: below
+roughly 300 m on a desktop (lower on a narrow phone) the view switches once to
+a flat map and stays there until Return. The refusal means the flat map cannot
+draw that eye either, so a higher aircraft helps. **Map display limit** mid-ride
+means that look direction cannot be drawn, so look nearer the horizon; a
+descent the flat map cannot draw pauses with the same notice. A hold notice means no newer
 usable report has arrived. The view does not predict
 movement, and it Returns with a reason after two minutes without a report.
 The ride stays on the area that was loaded when you entered, so an aircraft
-that leaves that area holds and then Returns. The globe-style projection is
-temporary, and Return restores your saved projection. Other traffic is
+that leaves that area holds and then Returns. The projection used during the
+view (globe-style, or flat for a low eye) is temporary, and Return restores
+your saved projection. Other traffic is
 hidden by design.
 
 ## Fullscreen is unavailable, declined or exits unexpectedly

@@ -8,14 +8,30 @@ user accounts or a server-side vessel history archive.
 
 Public production: <https://trackstan.xyz>
 
-**Application-review remediations (2026-11-29, #746):** the twenty accepted
-correctness, lifecycle, test, bundle-budget, dependency, and release-contract
-items in #747–#764 are deployed from application SHA
-`5832cb0fab6b5a39d172249b3ca72927615588fb`. The
-[release receipt](docs/hosting-and-deployment.md#application-review-remediation-release-746)
-records exact validation, production smoke, static-byte identity, and rollback
-versions. The separate #735 curation policy, deployed-zone protection evidence,
-and native workerd profiling remain blocked/deferred, not completed fixes.
+**Current production release (2026-11-29, #746/#735):** checked release
+[#771](https://github.com/vasilyevstan/LiveTrafficStan/pull/771) merged `dev`
+head `8c932d8fb572172f5f79009a4b1ac2f6aac63dad` as running application/Worker
+SHA `e4fbef103189585c34e19dc98a0179c26240beb5`. Exact-head validation
+[46269586721](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269586721),
+canonical `push:main` validation
+[46269768386](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269768386),
+and serialized production deployment
+[46269960819](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269960819)
+passed. The [release receipt](docs/hosting-and-deployment.md#application-review-and-curation-follow-up-release-746-735)
+records the post-relay smoke, static-byte identity, relay evidence, and rollback
+versions.
+
+The approved #735 curation policy is implemented as a bundled v6 reference and
+a monthly create-only human-review reminder; it does not mutate membership or
+fetch provider data. The existing 300 km runtime floor, 24-hour expiry, and
+two-hour refresh remain unchanged. The latest read-only production observation
+returned a newly retrieved v5 reference with 449 records after the e4 deploy,
+not the bundled v6/443. The active e4 source's scheduled Durable Object
+producer imports v6, so the observed snapshot's writer is not established by
+the release identity or stale coordinator diagnostics. Keep #735 open until a
+normal v6/443 publication and its producer are verified. Cloudflare zone-rule
+inspection and isolate-memory profiling remain blocked/deferred under #746;
+neither is reported as fixed.
 Later receipt-only documentation commits do not replace this running application.
 
 The map shows its application version, short exact release SHA and UTC build
@@ -120,7 +136,7 @@ distinguish local fixtures, actual public behavior and running source.
 arrow beside X for a 12-character aircraft/vessel/satellite link lasting
 24 hours. A validated satellite link enables ORBITS for that session, not
 ordinary startup or saved preferences. Explicit Return retains its valid
-originating satellite. Wide Earth and View from here use a soft transition
+originating satellite. Wide Earth and orbital View from here use a soft transition
 into night, without a drawn boundary, with displayed-time/Pause agreement.
 The [soft-shading delivery receipt](https://github.com/vasilyevstan/LiveTrafficStan/issues/570)
 records that release's actual application/Worker separately from documentation
@@ -363,12 +379,16 @@ identity are not renamed or reset.
   hidden. The header's **Save/Remove** bookmarks the aircraft identity using
   the existing browser-profile Saved list, not its position, camera or playback.
   The view holds when reports stop and returns after the ordinary
-  two-minute expiry. While it is active, a temporary globe-style projection
-  is used, and it is not saved. The view makes no extra provider requests.
-  Buildings stand at full height throughout the ride. Low eyes enter when the
-  map can draw them; on a desktop this is from roughly 300 m, and lower on a
-  narrow phone. Otherwise the view Returns with a plain reason. Looking past
-  the drawable limit shows **Map display limit** instead of a blank view.
+  two-minute expiry. While it is active, a temporary projection is used, and it
+  is not saved. The view makes no extra provider requests. Buildings stand at
+  full height throughout the ride. Low eyes work too: the globe-style
+  projection cannot draw an eye below roughly 300 m on a desktop (lower on a
+  narrow phone), so such an eye, or a descent that crosses that height, switches
+  once to a flat map and stays there until Return. The view Returns with a
+  plain reason only when even the flat map cannot draw any entry look, which
+  needs an eye of a couple of metres. Looking in a direction the map cannot
+  draw shows **Map display limit** and keeps the last look instead of a blank
+  view.
 - **Show path** in aircraft/ship details captures a session-only journey
   overview. Warm-colored past and blue remaining sections distinguish the
   journey phases; solid lines join received positions and dashed lines are

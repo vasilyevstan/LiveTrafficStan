@@ -5,6 +5,7 @@ import { orbitalViewUnavailableReason, type CapturedOrbitalView } from '../domai
 import type { AircraftViewPosition } from '../domain/aircraftView'
 import {
   aircraftEyeCameraOptions,
+  aircraftEyeNeedsFlat,
   aircraftViewFraming,
   createCapturedAircraftCamera,
   createCapturedOrbitalCamera,
@@ -590,10 +591,145 @@ describe('captured orbital camera cleanup', () => {
       expectRestoredInput()
     })
 
-    it('returns with a plain low-eye reason when no look is drawable', () => {
-      const { camera, map, callbacks, expectRestoredInput } = aircraftFixture({ ...flight, altitudeKm: 0.005 })
-      vi.mocked(map.calculateCameraOptionsFromTo).mockImplementation(lowEyeZoom(1))
+    // The globe cannot draw eyes under about 300 m (zoom 16.6 here); the flat map draws them.
+    const globeLimitedEye = (
+      map: MapLibreMap, projection: { enter: ReturnType<typeof vi.fn> }, globeZoom = 16.6, flatZoom = 12,
+    ) => {
+      let flat = false
+      projection.enter.mockImplementation((value: boolean) => { flat = value })
+      vi.mocked(map.calculateCameraOptionsFromTo).mockImplementation(
+        (_from, height, target): CameraOptions => ({
+          center: target, pitch: 0, zoom: flat ? flatZoom : height < 300 ? globeZoom : 14,
+        }),
+      )
+    }
+    const enteredFlat = (projection: { enter: ReturnType<typeof vi.fn> }) =>
+      projection.enter.mock.calls.map(([flat]) => flat)
+    const solvedHeights = (map: MapLibreMap) =>
+      vi.mocked(map.calculateCameraOptionsFromTo).mock.calls.map(([, height]) => height)
+
+    it('draws a low eye on the flat map when the globe cannot, then restores the previous map on Return', () => {
+      const { camera, map, jumpTo, callbacks, projection, renderReady, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.02 })
+      globeLimitedEye(map, projection)
       camera.setReady(true)
+      expect(enteredFlat(projection)).toEqual([false, true])
+      renderReady()
+      expect(callbacks.onFailure).not.toHaveBeenCalled()
+      expect(jumpTo.mock.calls.at(-1)?.[0].zoom).toBe(12)
+      expect(solvedHeights(map).at(-1)).toBe(0.02 * 1_000)
+      camera.exit(true)
+      expect(projection.restore).toHaveBeenCalledTimes(1)
+      expectRestoredInput()
+    })
+
+    it('stays on the globe when it can draw the eye', () => {
+      const { camera, map, projection, renderReady, callbacks, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.5 })
+      globeLimitedEye(map, projection)
+      camera.setReady(true)
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false])
+      expect(callbacks.onFailure).not.toHaveBeenCalled()
+      camera.exit(true)
+      expectRestoredInput()
+    })
+
+    it('switches to the flat map once when a descent crosses the globe limit, keeping that position', () => {
+      const { camera, map, jumpTo, callbacks, projection, renderReady, tick, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.5 })
+      globeLimitedEye(map, projection)
+      camera.setPlayback(true, { ...flight, altitudeKm: 0.5 })
+      camera.setReady(true)
+      renderReady()
+      camera.setPlayback(true, { ...flight, altitudeKm: 0.02, observedAt: 20_000 })
+      for (let step = 0; step < 40 && !enteredFlat(projection).includes(true); step += 1) tick(1_000)
+      expect(enteredFlat(projection)).toEqual([false, true])
+      expect(callbacks.onNotice).not.toHaveBeenCalled()
+      expect(callbacks.onPause).not.toHaveBeenCalled()
+      const triggeringHeight = solvedHeights(map).at(-1) ?? 0
+      expect(triggeringHeight).toBeLessThan(300)
+      expect(triggeringHeight).toBeGreaterThan(20)
+      renderReady()
+      expect(jumpTo.mock.calls.at(-1)?.[0].zoom).toBe(12)
+      for (let step = 0; step < 40; step += 1) tick(1_000)
+      expect(enteredFlat(projection)).toEqual([false, true])
+      expect(solvedHeights(map).at(-1)).toBeCloseTo(0.02 * 1_000, 8)
+      expect(callbacks.onFailure).not.toHaveBeenCalled()
+      camera.exit(true)
+      expect(projection.restore).toHaveBeenCalledTimes(1)
+      expectRestoredInput()
+    })
+
+    it('switches to the flat map instead of returning when a resize makes the globe eye undrawable', () => {
+      const { camera, map, jumpTo, callbacks, projection, renderReady, emit, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.3 })
+      let globeZoom = 16.4
+      let flat = false
+      projection.enter.mockImplementation((value: boolean) => { flat = value })
+      vi.mocked(map.calculateCameraOptionsFromTo).mockImplementation(
+        (_from, _height, target): CameraOptions => ({ center: target, pitch: 0, zoom: flat ? 12 : globeZoom }),
+      )
+      camera.setReady(true)
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false])
+      globeZoom = 16.6
+      emit('resize')
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false, false, true])
+      expect(callbacks.onFailure).not.toHaveBeenCalled()
+      expect(jumpTo.mock.calls.at(-1)?.[0].zoom).toBe(12)
+      camera.exit(true)
+      expect(projection.restore).toHaveBeenCalledTimes(1)
+      expectRestoredInput()
+    })
+
+    it('keeps the flat map through resize and style reload', () => {
+      const { camera, map, projection, renderReady, emit, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.02 })
+      globeLimitedEye(map, projection)
+      camera.setReady(true)
+      renderReady()
+      emit('resize')
+      renderReady()
+      emit('style.load')
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false, true, true, true])
+      camera.exit(true)
+      expectRestoredInput()
+    })
+
+    it('leaves a refused look on the globe as a notice instead of switching maps', () => {
+      const { camera, map, canvas, callbacks, projection, renderReady, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.02 })
+      vi.mocked(map.calculateCameraOptionsFromTo).mockImplementation(lowEyeZoom(0.0008))
+      camera.setReady(true)
+      renderReady()
+      canvas.dispatchEvent(Object.assign(new Event('keydown', { cancelable: true }), { key: 'ArrowDown' }))
+      expect(callbacks.onNotice).toHaveBeenCalledWith('Map display limit. Try another look direction.')
+      expect(enteredFlat(projection)).toEqual([false])
+      camera.exit(true)
+      expectRestoredInput()
+    })
+
+    it('returns with a plain low-eye reason when even the flat map cannot draw the eye', () => {
+      const { camera, map, callbacks, projection, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.0001 })
+      globeLimitedEye(map, projection, 16.6, 23)
+      camera.setReady(true)
+      expect(enteredFlat(projection)).toEqual([false, true])
+      expect(callbacks.onFailure).toHaveBeenCalledExactlyOnceWith(
+        'The map cannot draw a view this close to the ground. Returned to the previous map.')
+      expect(projection.restore).toHaveBeenCalledTimes(1)
+      expectRestoredInput()
+    })
+
+    it('does not switch maps when the eye is invalid for any other reason', () => {
+      const { camera, map, callbacks, projection, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.02 })
+      globeLimitedEye(map, projection, 23)
+      camera.setReady(true)
+      expect(enteredFlat(projection)).toEqual([false])
       expect(callbacks.onFailure).toHaveBeenCalledExactlyOnceWith(
         'The map cannot draw a view this close to the ground. Returned to the previous map.')
       expectRestoredInput()
@@ -629,6 +765,28 @@ describe('aircraft eye drawable zoom', () => {
     map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 18, pitch: 0 })
     expect(orbitalEyeCameraOptions(map, position, 0, 0)).toBeDefined()
     expect(aircraftEyeCameraOptions(map, eye, 0, 0)).toBeUndefined()
+  })
+
+  it.each([0.15, 0.05, 0.01])('lets the flat map draw a %s km eye the globe refuses, from the exact height', altitudeKm => {
+    const map = geometry()
+    map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 16.6, pitch: 0 })
+    const low = { ...eye, altitudeKm }
+    expect(aircraftEyeCameraOptions(map, low, 0, 0)).toBeUndefined()
+    expect(aircraftEyeCameraOptions(map, low, 0, 0, true)).toBeDefined()
+    expect(map.calculateCameraOptionsFromTo).toHaveBeenLastCalledWith(
+      new LngLat(0, 0), altitudeKm * 1_000, expect.anything(), 0)
+  })
+
+  it('separates the globe limit from every other reason to refuse an eye', () => {
+    const map = geometry()
+    map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 16.6, pitch: 0 })
+    expect(aircraftEyeNeedsFlat(map, eye, 0, 0)).toBe(true)
+    map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 16.5, pitch: 0 })
+    expect(aircraftEyeNeedsFlat(map, eye, 0, 0)).toBe(false)
+    map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 23, pitch: 0 })
+    expect(aircraftEyeNeedsFlat(map, eye, 0, 0)).toBe(false)
+    map.calculateCameraOptionsFromTo.mockReturnValue({ center: [0, 0], zoom: 16.6, pitch: 0 })
+    expect(aircraftEyeNeedsFlat(map, { ...eye, altitudeKm: 0 }, 0, 0)).toBe(false)
   })
 })
 

@@ -38,7 +38,7 @@ import { createLocalRulerInteraction, isRulerPlacementTap, rulerCenterIsUsable, 
 import { installLocalRulerStyle } from './localRulerStyle'
 import { installLocatedReportStyle } from './locatedReportStyle'
 import type { LocatedReportMarker } from '../domain/locatedReport'
-import { installEarthDayNightStyle, type EarthDayNightStyleState } from './earthDayNightStyle'
+import { capturedViewForcesEarthNight, installEarthDayNightStyle, type EarthDayNightStyleState } from './earthDayNightStyle'
 import type { Port } from '../domain/ports'
 import type { MapProjectionPreference } from '../domain/preferences'
 import type {
@@ -1369,7 +1369,8 @@ export function TrafficMap({
 
   const updateEarthDayNight = useCallback((map: MapLibreMap) => {
     earthDayNightRef.current = installEarthDayNightStyle(
-      map, earthTimeRef.current, themeRef.current, Boolean(capturedViewRef.current), earthDayNightRef.current,
+      map, earthTimeRef.current, themeRef.current,
+      capturedViewForcesEarthNight(capturedViewRef.current?.kind), earthDayNightRef.current,
     )
   }, [])
 
@@ -1390,7 +1391,8 @@ export function TrafficMap({
         map,
         activeTheme,
         appliedStyleUrlRef.current,
-        projectionOverrideRef.current === MAP_PROJECTION_CONFIG.capturedAircraftProjection,
+        // The override exists only while the captured aircraft eye is active, on either projection.
+        projectionOverrideRef.current !== undefined,
       )
       reliefRef.current?.install(activeTheme, appliedStyleUrlRef.current, reliefVisibleRef.current)
       bathymetryRef.current?.install(activeTheme)
@@ -3646,8 +3648,10 @@ export function TrafficMap({
       capturedCameraRef.current = {
         kind: 'aircraft', revision: view.revision, viewRequestId: view.viewRequestId,
         camera: createCapturedAircraftCamera(map, view, {
-          enter: () => {
-            projectionOverrideRef.current = MAP_PROJECTION_CONFIG.capturedAircraftProjection
+          enter: flat => {
+            projectionOverrideRef.current = flat
+              ? MAP_PROJECTION_CONFIG.capturedLowEyeProjection
+              : MAP_PROJECTION_CONFIG.capturedAircraftProjection
             applyMapProjection(map, projectionPreferenceRef.current, projectionOverrideRef.current)
             setBasemapBuildingsFullHeight(map, true)
           },
