@@ -393,8 +393,8 @@ the drawable zoom decides, and it depends on eye height, look pitch, canvas
 size and latitude. Below the globe cap the view uses
 `MAP_PROJECTION_CONFIG.capturedAircraftProjection` (`vertical-perspective`).
 Above it the view switches once to `capturedLowEyeProjection` (`mercator`) and
-stays there until Return. The view refuses only when even that cannot draw the
-eye, at the map's maximum zoom of 22. The hold notice and expiry reuse the
+stays there until Return. The view refuses only when even that cannot draw any
+entry look, at the map's maximum zoom of 22. The hold notice and expiry reuse the
 aircraft `staleAfterMs` and `expireAfterMs`. There is no environment override.
 
 ## Changing the center

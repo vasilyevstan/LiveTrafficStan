@@ -368,23 +368,29 @@ still Returned at once. GPT-6.2 Sol, Claude Opus 5.5 and Grok 4.7 reviewed the
 fix blind. A real-browser probe showed that Mercator, unlike
 `vertical-perspective`, draws at any eye the camera can express, so the view now
 uses it for such eyes. The decisions:
-- Latch once. An eye the globe cap rejects (entry, or a descent that crosses the
-  cap) switches the projection to flat Mercator and stays there until Return.
+- Latch once. An eye the globe cap rejects (at entry, on a descent that crosses
+  the cap, or after a resize or reload that makes the current look undrawable)
+  switches the projection to flat Mercator and stays there until Return.
   There is no hysteresis or switch-back, so a ride never flips projection
-  repeatedly, and it takes one extra `enter` call at most.
+  repeatedly: it changes to flat at most once.
 - Keep the globe for every drawable eye. Cruise and mid-altitude rides are
   unchanged, so the earlier Gate 0 evidence still applies to them.
-- Keep the pause for a refused drag on the globe. Only a rejected look at an
-  already-flat eye, or no look that fits at entry, refuses.
+- A rejected look shows the existing **Map display limit** notice and keeps the
+  last look, on the globe and on the flat map alike; dragging never pauses or
+  Returns. Only a descent the flat map cannot draw pauses, and only entry
+  refuses.
 - No altitude clamp or fake raise. The eye height is the reported barometric
   altitude (uncertain by about 250 m), and the camera sits exactly there.
-- A nadir eye at 25 ft needs zoom 22.75, above the map maximum of 22, so a few
-  metres or a straight-down look keeps the plain refusal.
+- Entry tries the 76° look, then 79°, then straight down, and refuses only when
+  even 79° needs a zoom above the map maximum of 22, roughly 2 m up in a
+  1200x800 window. A straight-down look at 25 ft needs zoom 22.75, so on a flat
+  eye it shows the notice rather than Returning.
 - Rejected as over-engineering: terrain/DEM, a free camera, patching MapLibre,
   and re-tiling the night image. Full-height ride buildings now key on the
   override being set, not on a specific projection.
 
-## Session-only Saved activity without notifications without notifications
+## Session-only Saved activity without notifications
+
 Saved may expose a bounded **Saved activity** feed inside Find, but the product
 still rejects notification and watchlist semantics. The feature has no OS or
 browser permission, toast, Push API, service-worker/background execution,

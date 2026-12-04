@@ -661,6 +661,29 @@ describe('captured orbital camera cleanup', () => {
       expectRestoredInput()
     })
 
+    it('switches to the flat map instead of returning when a resize makes the globe eye undrawable', () => {
+      const { camera, map, jumpTo, callbacks, projection, renderReady, emit, expectRestoredInput } =
+        aircraftFixture({ ...flight, altitudeKm: 0.3 })
+      let globeZoom = 16.4
+      let flat = false
+      projection.enter.mockImplementation((value: boolean) => { flat = value })
+      vi.mocked(map.calculateCameraOptionsFromTo).mockImplementation(
+        (_from, _height, target): CameraOptions => ({ center: target, pitch: 0, zoom: flat ? 12 : globeZoom }),
+      )
+      camera.setReady(true)
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false])
+      globeZoom = 16.6
+      emit('resize')
+      renderReady()
+      expect(enteredFlat(projection)).toEqual([false, false, true])
+      expect(callbacks.onFailure).not.toHaveBeenCalled()
+      expect(jumpTo.mock.calls.at(-1)?.[0].zoom).toBe(12)
+      camera.exit(true)
+      expect(projection.restore).toHaveBeenCalledTimes(1)
+      expectRestoredInput()
+    })
+
     it('keeps the flat map through resize and style reload', () => {
       const { camera, map, projection, renderReady, emit, expectRestoredInput } =
         aircraftFixture({ ...flight, altitudeKm: 0.02 })

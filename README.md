@@ -385,9 +385,10 @@ identity are not renamed or reset.
   projection cannot draw an eye below roughly 300 m on a desktop (lower on a
   narrow phone), so such an eye, or a descent that crosses that height, switches
   once to a flat map and stays there until Return. The view Returns with a
-  plain reason only when even the flat map cannot draw the eye, which needs a
-  few metres or a straight-down look. Looking past the drawable limit on the
-  globe projection shows **Map display limit** instead of a blank view.
+  plain reason only when even the flat map cannot draw any entry look, which
+  needs an eye of a couple of metres. Looking in a direction the map cannot
+  draw shows **Map display limit** and keeps the last look instead of a blank
+  view.
 - **Show path** in aircraft/ship details captures a session-only journey
   overview. Warm-colored past and blue remaining sections distinguish the
   journey phases; solid lines join received positions and dashed lines are

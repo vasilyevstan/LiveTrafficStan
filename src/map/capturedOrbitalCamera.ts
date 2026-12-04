@@ -453,6 +453,12 @@ const createCapturedEyeCamera = <P extends EyePosition>(
         }
         orientationInitialized = true
       }
+      // A resize or a gap can make the current look undrawable on the globe; a flat map may still draw it.
+      if (!lookOptions(yaw, pitch) && globeRefuses(pitch)) {
+        flat = true
+        reapply()
+        return
+      }
       // Auto may replace its native transform on the first rendered placement.
       afterRender(() => {
         try {

@@ -1938,8 +1938,9 @@ During the view, TrafficMap sets `projectionOverrideRef` to
 `MAP_PROJECTION_CONFIG.capturedAircraftProjection`, or to `capturedLowEyeProjection`
 (flat Mercator) once the camera has latched flat. The camera latches flat when the
 capped globe solve (`maximumDrawableGlobeZoom`) fails but the uncapped one is drawable:
-at entry, or when a descent crosses the limit mid-ride (the position is kept and no pause
-notice shows). It never switches back before Return. `aircraftEyeNeedsFlat` is the pure
+at entry, when a descent crosses the limit mid-ride (the position is kept and no pause
+notice shows), or when a resize or style reload makes the current look undrawable on the
+globe. It never switches back before Return. `aircraftEyeNeedsFlat` is the pure
 predicate, and the projection `enter(flat)` callback is re-run on resize and style reload.
 The ref is read by `installCurrentStyle` and the
 style transform, and the projection-preference effect skips while it is set. Ride
