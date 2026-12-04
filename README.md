@@ -8,18 +8,16 @@ user accounts or a server-side vessel history archive.
 
 Public production: <https://trackstan.xyz>
 
-**Current production release (2026-11-29, #746/#735):** checked release
-[#771](https://github.com/vasilyevstan/LiveTrafficStan/pull/771) merged `dev`
-head `8c932d8fb572172f5f79009a4b1ac2f6aac63dad` as running application/Worker
-SHA `e4fbef103189585c34e19dc98a0179c26240beb5`. Exact-head validation
-[46269586721](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269586721),
-canonical `push:main` validation
-[46269768386](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269768386),
+**Current production release (2026-12-04, #777/#778):** checked release
+[#779](https://github.com/vasilyevstan/LiveTrafficStan/pull/779) merged `dev`
+head `6c77700b10f55f3c4c4c90039813b29793aa6592` as running application/Worker
+SHA `7c88fb3d5aa3849b64994aa3a1801bab1757416f`. Canonical `push:main` validation
+[47408569015](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408569015)
 and serialized production deployment
-[46269960819](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/46269960819)
-passed. The [release receipt](docs/hosting-and-deployment.md#application-review-and-curation-follow-up-release-746-735)
-records the post-relay smoke, static-byte identity, relay evidence, and rollback
-versions.
+[47408931743](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408931743)
+passed. The [release receipt](docs/hosting-and-deployment.md#aircraft-eye-night-overlay-and-low-altitude-release-777-778)
+records the smoke, static-byte identity, and rollback version. The previous
+release was #771 (`e4fbef103189585c34e19dc98a0179c26240beb5`, 2026-11-29).
 
 The approved #735 curation policy is implemented as a bundled v6 reference and
 a monthly create-only human-review reminder; it does not mutate membership or
