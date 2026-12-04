@@ -1935,8 +1935,16 @@ captured identity or disable Save/Remove. No coordinates, camera, playback,
 observation snapshot or captured Share are added to Saved.
 
 During the view, TrafficMap sets `projectionOverrideRef` to
-`MAP_PROJECTION_CONFIG.capturedAircraftProjection`. That ref is read by `installCurrentStyle` and the
-style transform, and the projection-preference effect skips while it is set.
+`MAP_PROJECTION_CONFIG.capturedAircraftProjection`, or to `capturedLowEyeProjection`
+(flat Mercator) once the camera has latched flat. The camera latches flat when the
+capped globe solve (`maximumDrawableGlobeZoom`) fails but the uncapped one is drawable:
+at entry, when a descent crosses the limit mid-ride (the position is kept and no pause
+notice shows), or when a resize or style reload makes the current look undrawable on the
+globe. It never switches back before Return. `aircraftEyeNeedsFlat` is the pure
+predicate, and the projection `enter(flat)` callback is re-run on resize and style reload.
+The ref is read by `installCurrentStyle` and the
+style transform, and the projection-preference effect skips while it is set. Ride
+buildings stay full-height whenever the ref is set, whichever projection it holds.
 Exit order is fixed: clear the override and reapply the preference, restore
 native `maxPitch` and the FOV, then jump to the previous camera. All glyphs are
 hidden at render time. Aircraft, marine and orbital controllers keep their

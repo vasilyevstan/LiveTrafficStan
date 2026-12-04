@@ -5930,6 +5930,25 @@ at zoom 19.5.
 | 1920x1080 Light, Return | Globe projection and zoom 14.5-15.5 building ramp restored |
 | Cadence | 20,001 ms between aircraft requests during the ride |
 
+Flat low-eye follow-up (base `7aef62b`): built from source with Vite, a fixture
+airborne aircraft near the probe origin, dark theme, 1200x800 at DPR 1, headless
+Chrome on an Apple M4 GPU over CDP. Camera altitude is `m._camera.getCameraAltitude()`.
+
+| Ride | Result |
+| --- | --- |
+| 36,000 ft (10,973 m) | `vertical-perspective`, zoom 10.06; unchanged |
+| 900 ft (274 m) | `vertical-perspective`, zoom 15.36; still drawable on the globe |
+| 500 ft (152 m) | `mercator`, zoom 16.21, camera altitude 152.4 m, full-height buildings |
+| 200 ft (61 m) | `mercator`, zoom 17.53; a Settings theme click kept `mercator` and full-height buildings |
+| 25 ft (7.62 m) | `mercator`, zoom 20.53, camera altitude 7.62 m, pitch 76, horizon and buildings drawn; resize to 800x600 and back stayed `mercator` |
+| Descent 1,500 → 60 ft | Stayed `vertical-perspective` at 437, 369 and 277 m, switched once to `mercator` between 277 and 185 m, stayed flat to 18.29 m; no pause notice and no refusal |
+| Resize at 900 ft, 1200x800 → 1200x1100 | `vertical-perspective` zoom 15.36 became `mercator` zoom 15.82 at the same 274.32 m instead of Returning; it stayed `mercator` after resizing back |
+| Return, every ride | `globe`, zoom 12, native `maxPitch` 60, ramped buildings, label "Map", `earth-night` absent throughout |
+
+Not verified in a browser: the style-reload path while flat (the unit tests
+cover it), and sustained frame rate on a moving low eye (a static scene gives
+no meaningful FPS).
+
 Testing notes:
 - Auto theme follows day/night, not `prefers-color-scheme`. Switch themes with
   the Settings LIGHT/DARK buttons.
