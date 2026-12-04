@@ -361,8 +361,30 @@ instead of the zoom 14.5-15.5 ramp, so they no longer squash while you look
 around. The override is reapplied after `style.load` and restored on Return.
 There is no terrain mesh, follow query, max-zoom raise or GNSS-altitude eye.
 
-## Session-only Saved activity without notifications
+### Low eyes on flat Mercator (2026 follow-up)
 
+The follow-up above made low eyes honest but unreachable, and a low aircraft
+still Returned at once. GPT-6.2 Sol, Claude Opus 5.5 and Grok 4.7 reviewed the
+fix blind. A real-browser probe showed that Mercator, unlike
+`vertical-perspective`, draws at any eye the camera can express, so the view now
+uses it for such eyes. The decisions:
+- Latch once. An eye the globe cap rejects (entry, or a descent that crosses the
+  cap) switches the projection to flat Mercator and stays there until Return.
+  There is no hysteresis or switch-back, so a ride never flips projection
+  repeatedly, and it takes one extra `enter` call at most.
+- Keep the globe for every drawable eye. Cruise and mid-altitude rides are
+  unchanged, so the earlier Gate 0 evidence still applies to them.
+- Keep the pause for a refused drag on the globe. Only a rejected look at an
+  already-flat eye, or no look that fits at entry, refuses.
+- No altitude clamp or fake raise. The eye height is the reported barometric
+  altitude (uncertain by about 250 m), and the camera sits exactly there.
+- A nadir eye at 25 ft needs zoom 22.75, above the map maximum of 22, so a few
+  metres or a straight-down look keeps the plain refusal.
+- Rejected as over-engineering: terrain/DEM, a free camera, patching MapLibre,
+  and re-tiling the night image. Full-height ride buildings now key on the
+  override being set, not on a specific projection.
+
+## Session-only Saved activity without notifications without notifications
 Saved may expose a bounded **Saved activity** feed inside Find, but the product
 still rejects notification and watchlist semantics. The feature has no OS or
 browser permission, toast, Push API, service-worker/background execution,

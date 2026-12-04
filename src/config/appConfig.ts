@@ -85,6 +85,7 @@ export const AIRCRAFT_VIEW_CONFIG = {
   maximumInterpolationGapMs: 60_000,
   // MapLibre 6.10 vertical-perspective draws nothing once zoom - log2(cos(latitude))
   // passes about 16.65 (measured at 1, 41 and 60 degrees); keep a small margin.
+  // Eyes that need more than this are drawn on the Mercator map instead (see MAP_PROJECTION_CONFIG).
   maximumDrawableGlobeZoom: 16.55,
 } as const
 
@@ -281,6 +282,8 @@ export const MAP_PROJECTION_CONFIG = {
   automaticProjection: { type: 'globe' } satisfies ProjectionSpecification,
   // Fixed-sphere projection: aircraft eye zooms fall in Auto's globe-to-Mercator band.
   capturedAircraftProjection: { type: 'vertical-perspective' } satisfies ProjectionSpecification,
+  // Low aircraft eyes: the globe cannot draw them, and Mercator is flat and exact at that scale.
+  capturedLowEyeProjection: { type: 'mercator' } satisfies ProjectionSpecification,
   surfaceMarginPx: 1,
   surfaceRoundTripTolerancePx: 0.01,
 } as const

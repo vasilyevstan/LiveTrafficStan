@@ -99,19 +99,30 @@ export const eyeCameraOptions = (
   }
 }
 
-// Rejects aircraft eyes whose latitude-corrected zoom the vertical-perspective globe cannot draw.
+// Rejects aircraft eyes whose latitude-corrected zoom the vertical-perspective globe cannot draw;
+// the flat Mercator map has no such limit.
 export const aircraftEyeCameraOptions = (
   map: CameraGeometry,
   position: Readonly<EyePosition>,
   yawDegrees: number,
   pitchDegrees: number,
+  flat = false,
 ): JumpToOptions | undefined => {
   const options = eyeCameraOptions(map, position, yawDegrees, pitchDegrees)
-  if (!options || typeof options.zoom !== 'number' || !options.center) return options
+  if (flat || !options || typeof options.zoom !== 'number' || !options.center) return options
   const latitude = LngLat.convert(options.center).lat * Math.PI / 180
   return options.zoom - Math.log2(Math.cos(latitude)) >
     AIRCRAFT_VIEW_CONFIG.maximumDrawableGlobeZoom ? undefined : options
 }
+
+// True only when the globe's drawable-zoom limit, and nothing else, refuses this look.
+export const aircraftEyeNeedsFlat = (
+  map: CameraGeometry,
+  position: Readonly<EyePosition>,
+  yawDegrees: number,
+  pitchDegrees: number,
+) => aircraftEyeCameraOptions(map, position, yawDegrees, pitchDegrees) === undefined &&
+  eyeCameraOptions(map, position, yawDegrees, pitchDegrees) !== undefined
 
 interface CapturedCameraCallbacks<P = Readonly<ModeledOrbitalPosition>> {
   onReturn: () => void
@@ -133,14 +144,18 @@ interface CapturedEyeSpec<P extends EyePosition> {
   readonly stallTimeoutMs?: number
   // Sparse observations resume from the paused display instead of waiting for a fresh position.
   readonly resumeFromDisplay?: boolean
-  readonly projection?: { enter: () => void; restore: () => void }
+  readonly projection?: { enter: (flat: boolean) => void; restore: () => void }
   // Looks tried in order when the framing's initial look cannot be placed.
   readonly entryFallbackPitches: readonly number[]
   readonly unrepresentableMessage: string
   timeOf(position: P): number
   interpolate(first: P, last: P, time: number): P | undefined
   matches(position: P): boolean
-  eyeOptions(map: CameraGeometry, position: P, yaw: number, pitch: number): JumpToOptions | undefined
+  eyeOptions(
+    map: CameraGeometry, position: P, yaw: number, pitch: number, flat: boolean,
+  ): JumpToOptions | undefined
+  // When only the globe refuses a look, the camera latches the flat map once until the view ends.
+  needsFlat?(map: CameraGeometry, position: P, yaw: number, pitch: number): boolean
   framing(position: P, width: number, height: number, previousFieldOfView: number):
     { initialPitch: number; fieldOfView: number } | undefined
 }
@@ -180,7 +195,7 @@ export const aircraftViewFraming = (width: number, height: number, previousField
 export const createCapturedAircraftCamera = (
   map: MapLibreMap,
   view: CapturedAircraftView,
-  projection: { enter: () => void; restore: () => void },
+  projection: { enter: (flat: boolean) => void; restore: () => void },
   callbacks: CapturedCameraCallbacks<AircraftViewPosition>,
 ) => createCapturedEyeCamera<AircraftViewPosition>(map, view.position, {
   noun: 'aircraft',
@@ -197,6 +212,7 @@ export const createCapturedAircraftCamera = (
   interpolate: interpolateAircraftViewPosition,
   matches: position => position.id === view.position.id,
   eyeOptions: aircraftEyeCameraOptions,
+  needsFlat: aircraftEyeNeedsFlat,
   framing: (_position, width, height, previousFieldOfView) =>
     aircraftViewFraming(width, height, previousFieldOfView),
 }, callbacks)
@@ -234,6 +250,7 @@ const createCapturedEyeCamera = <P extends EyePosition>(
   let needsReapply = true
   let orientationInitialized = false
   let earthFramed: boolean | undefined
+  let flat = false
   let yaw = 0
   let travelBearing = initialPosition.travelBearingDegrees ?? 0
   let pitch: number = ORBITAL_VIEW_CONFIG.initialLookPitchDegrees
@@ -336,10 +353,12 @@ const createCapturedEyeCamera = <P extends EyePosition>(
     }
     map.once('render', renderCallback)
   }
+  const heading = (nextYaw: number) => ((currentPosition.travelBearingDegrees ?? travelBearing) + nextYaw) % 360
   const lookOptions = (nextYaw: number, nextPitch: number) => spec.eyeOptions(
-    map, currentPosition,
-    ((currentPosition.travelBearingDegrees ?? travelBearing) + nextYaw) % 360, nextPitch,
+    map, currentPosition, heading(nextYaw), nextPitch, flat,
   )
+  const globeRefuses = (nextPitch: number) => !flat &&
+    spec.needsFlat?.(map, currentPosition, heading(yaw), nextPitch) === true
   const apply = () => {
     const options = lookOptions(yaw, pitch)
     if (!options) return false
@@ -368,6 +387,12 @@ const createCapturedEyeCamera = <P extends EyePosition>(
         const previousDisplayedPosition = currentPosition
         currentPosition = position
         if (!apply()) {
+          if (globeRefuses(pitch)) {
+            // The descent crossed the globe's drawable limit: continue on the flat map from here.
+            flat = true
+            reapply()
+            return
+          }
           currentPosition = previousDisplayedPosition
           playing = false
           waitingForPosition = true
@@ -400,7 +425,7 @@ const createCapturedEyeCamera = <P extends EyePosition>(
       fail('The captured map view did not become ready. Returned to the previous map.')
     }, ORBITAL_VIEW_CONFIG.readinessTimeoutMs)
     try {
-      spec.projection?.enter()
+      spec.projection?.enter(flat)
       const framing = spec.framing(
         initialPosition, canvas.clientWidth, canvas.clientHeight, previousFieldOfView,
       )
@@ -416,6 +441,12 @@ const createCapturedEyeCamera = <P extends EyePosition>(
       }
       if (!orientationInitialized) {
         map.setMaxPitch(ORBITAL_VIEW_CONFIG.nativeMaximumPitchDegrees)
+        const looks = [framing.initialPitch, ...spec.entryFallbackPitches]
+        if (!looks.some(look => lookOptions(yaw, look)) && looks.some(globeRefuses)) {
+          flat = true
+          reapply()
+          return
+        }
         pitch = framing.initialPitch
         if (!lookOptions(yaw, pitch)) {
           pitch = spec.entryFallbackPitches.find(candidate => lookOptions(yaw, candidate)) ?? 0

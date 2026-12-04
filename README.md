@@ -379,12 +379,15 @@ identity are not renamed or reset.
   hidden. The header's **Save/Remove** bookmarks the aircraft identity using
   the existing browser-profile Saved list, not its position, camera or playback.
   The view holds when reports stop and returns after the ordinary
-  two-minute expiry. While it is active, a temporary globe-style projection
-  is used, and it is not saved. The view makes no extra provider requests.
-  Buildings stand at full height throughout the ride. Low eyes enter when the
-  map can draw them; on a desktop this is from roughly 300 m, and lower on a
-  narrow phone. Otherwise the view Returns with a plain reason. Looking past
-  the drawable limit shows **Map display limit** instead of a blank view.
+  two-minute expiry. While it is active, a temporary projection is used, and it
+  is not saved. The view makes no extra provider requests. Buildings stand at
+  full height throughout the ride. Low eyes work too: the globe-style
+  projection cannot draw an eye below roughly 300 m on a desktop (lower on a
+  narrow phone), so such an eye, or a descent that crosses that height, switches
+  once to a flat map and stays there until Return. The view Returns with a
+  plain reason only when even the flat map cannot draw the eye, which needs a
+  few metres or a straight-down look. Looking past the drawable limit on the
+  globe projection shows **Map display limit** instead of a blank view.
 - **Show path** in aircraft/ship details captures a session-only journey
   overview. Warm-colored past and blue remaining sections distinguish the
   journey phases; solid lines join received positions and dashed lines are
