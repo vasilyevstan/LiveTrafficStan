@@ -38,23 +38,23 @@
     "preview": "vite preview"
   },
   "dependencies": {
-    "maplibre-gl": "^6.10.0",
-    "mqtt": "^5.16.0",
-    "react": "^19.2.8",
-    "react-dom": "^19.2.8",
-    "satellite.js": "7.1.0"
+    "maplibre-gl": "^6.20.0",
+    "mqtt": "^5.17.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "satellite.js": "7.2.0"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261127.1",
-    "@types/node": "^24.13.3",
-    "@types/react": "^19.2.18",
+    "@cloudflare/workers-types": "^5.20261201.1",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.2.7",
-    "@vitejs/plugin-react": "^6.1.1",
-    "fake-indexeddb": "^6.2.5",
-    "oxlint": "^1.81.0",
-    "typescript": "~6.0.2",
-    "vite": "^8.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "fake-indexeddb": "^6.2.8",
+    "oxlint": "^1.96.0",
+    "typescript": "~7.0.2",
+    "vite": "^8.4.1",
     "vitest": "^5.0.1",
-    "wrangler": "4.169.0"
+    "wrangler": "4.170.0"
   }
 }
