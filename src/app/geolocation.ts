@@ -111,6 +111,32 @@ export const subscribeBrowserLocationPermission = async (
   }
 }
 
+export type StartupLocationPlan =
+  | { action: 'fallback'; failure: BrowserLocationFailure }
+  | { action: 'locate'; holdFirstView: boolean }
+
+// A granted permission resolves from the device, so the first view waits for
+// it. A prompt or an unreadable permission can stay open for as long as the
+// user takes, so the first view starts on the fallback and the request runs
+// behind it. A denied permission cannot be asked again by the page.
+export const planStartupLocation = (
+  permission: BrowserLocationPermission,
+): StartupLocationPlan => {
+  switch (permission) {
+    case 'insecure':
+      return { action: 'fallback', failure: 'insecure' }
+    case 'unavailable':
+      return { action: 'fallback', failure: 'unavailable' }
+    case 'denied':
+      return { action: 'fallback', failure: 'denied' }
+    case 'granted':
+      return { action: 'locate', holdFirstView: true }
+    case 'prompt':
+    case 'unsupported':
+      return { action: 'locate', holdFirstView: false }
+  }
+}
+
 const failureFromPositionError = (
   error: GeolocationPositionError,
 ): BrowserLocationFailure => {

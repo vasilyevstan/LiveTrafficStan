@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   BrowserLocationError,
   browserLocationFailureMessage,
+  planStartupLocation,
   readBrowserLocationPermission,
   requestBrowserLocation,
   subscribeBrowserLocationPermission,
@@ -196,4 +197,18 @@ describe('browser geolocation', () => {
       new BrowserLocationError('insecure'),
     )
   })
+
+  it.each([
+    ['granted', { action: 'locate', holdFirstView: true }],
+    ['prompt', { action: 'locate', holdFirstView: false }],
+    ['unsupported', { action: 'locate', holdFirstView: false }],
+    ['denied', { action: 'fallback', failure: 'denied' }],
+    ['unavailable', { action: 'fallback', failure: 'unavailable' }],
+    ['insecure', { action: 'fallback', failure: 'insecure' }],
+  ] as const)(
+    'asks for location at startup when permission is %s',
+    (permission, plan) => {
+      expect(planStartupLocation(permission)).toEqual(plan)
+    },
+  )
 })
