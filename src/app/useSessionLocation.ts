@@ -4,6 +4,7 @@ import {
   BrowserLocationError,
   browserLocationFailureMessage,
   getBrowserLocationEnvironment,
+  planStartupLocation,
   readBrowserLocationPermission,
   requestBrowserLocation,
   subscribeBrowserLocationPermission,
@@ -90,34 +91,33 @@ export const useSessionLocation = (
       const permission = await readBrowserLocationPermission(environment)
       if (disposed || requestRevision !== requestRevisionRef.current) return
 
-      if (permission === 'insecure') {
-        finishFallback(browserLocationFailureMessage('insecure'), true)
-        return
-      }
-      if (permission === 'unavailable') {
-        finishFallback(browserLocationFailureMessage('unavailable'), true)
-        return
-      }
-      if (permission === 'denied') {
-        finishFallback(browserLocationFailureMessage('denied'), true)
-        return
-      }
-      if (permission !== 'granted') {
-        finishFallback(
-          'Use location to request access. Rounded, not saved.',
-        )
+      const plan = planStartupLocation(permission)
+      if (plan.action === 'fallback') {
+        finishFallback(browserLocationFailureMessage(plan.failure), true)
         return
       }
 
-      setState((current) => ({
-        ...current,
-        phase: 'locating',
-        canRequest,
-        message: locationWaitMessage(
-          'Finding your starting area',
-          config.geolocationTimeoutMs,
-        ),
-      }))
+      if (plan.holdFirstView) {
+        setState((current) => ({
+          ...current,
+          phase: 'locating',
+          canRequest,
+          message: locationWaitMessage(
+            'Finding your starting area',
+            config.geolocationTimeoutMs,
+          ),
+        }))
+      } else {
+        setState((current) => ({
+          ...current,
+          homeCenter: fallback,
+          initialReady: true,
+          phase: 'locating',
+          canRequest,
+          message: 'Allow location access to start near you. Rounded, not saved.',
+          revision: current.revision + 1,
+        }))
+      }
       locationAttemptRef.current = true
 
       try {
@@ -139,7 +139,17 @@ export const useSessionLocation = (
           error instanceof BrowserLocationError
             ? error.reason
             : 'unavailable'
-        finishFallback(browserLocationFailureMessage(reason), true)
+        const message = browserLocationFailureMessage(reason)
+        if (plan.holdFirstView) {
+          finishFallback(message, true)
+        } else if (!disposed && requestRevision === requestRevisionRef.current) {
+          setState((current) => ({
+            ...current,
+            phase: 'error',
+            canRequest,
+            message,
+          }))
+        }
       } finally {
         if (requestRevision === requestRevisionRef.current) {
           locationAttemptRef.current = false
