@@ -14,6 +14,8 @@ const rounded = ({ latitude, longitude }) => ({
   latitude: Number(latitude.toFixed(3)),
   longitude: Number(longitude.toFixed(3)),
 })
+// Granted and prompt both ask at startup; denied cannot, so the user retries.
+const STARTUP_PHASE = { granted: 'locating', prompt: 'locating', denied: 'error' }
 
 export const classifyLocationRequest = (rawUrl, origin) => {
   let url
@@ -67,6 +69,10 @@ export const locationBootstrap = () => {
   fixture.succeed = (index, coordinates) => {
     fixture.deliveries.push(`success:${index}`)
     fixture.requests[index].success({ coords: { ...coordinates, accuracy: 100 }, timestamp: 0 })
+  }
+  fixture.fail = (index, code) => {
+    fixture.deliveries.push(`error:${index}`)
+    fixture.requests[index].error({ code, message: 'Synthetic failure' })
   }
   window.__locationRaceSmoke = fixture
 }
@@ -212,7 +218,7 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
     await evaluate(helpers)
     await evaluate(APP_OBSERVERS)
     await wait('window.__styleReloadSmoke.locationOwner()?.phase === ' +
-      JSON.stringify(permission === 'granted' ? 'locating' : 'fallback'), 'initial location phase')
+      JSON.stringify(STARTUP_PHASE[permission]), 'initial location phase')
     await settled().catch(async error => {
       console.error(JSON.stringify(await evaluate(`(async () => ({
         snapshot: await window.__styleReloadSmoke.locationSnapshot(),
@@ -244,7 +250,7 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
   }
 
   for (const kind of ['startup-coordinate', 'requested-coordinate', 'requested-place', 'requested-manual']) {
-    await load(kind === 'startup-coordinate' ? 'granted' : 'prompt')
+    await load(kind === 'startup-coordinate' ? 'granted' : 'denied')
     if (kind !== 'startup-coordinate') await request(1)
     else await wait('window.__locationRaceSmoke.requests.length === 1', 'granted startup request')
     if (kind.endsWith('coordinate')) {
@@ -288,7 +294,49 @@ export const runLocationRace = async ({ cdp, origin, helpers }) => {
     results.push({ kind, ...await preserveView(await snapshot(), FIRST_FIX) })
   }
 
-  await load('prompt')
+  // An undecided permission must ask at startup without holding the first view.
+  const expectPromptStartup = async () => {
+    await load('prompt')
+    await wait('window.__locationRaceSmoke.requests.length === 1', 'startup request behind the prompt')
+    assert.deepEqual(await evaluate('window.__locationRaceSmoke.requests[0].options'), {
+      enableHighAccuracy: false, timeout: 20_000, maximumAge: 300_000,
+    })
+    const before = await snapshot()
+    assert.equal(before.owner.initialReady, true, 'A pending prompt must not hold the first view')
+    assert.match(before.view.label, /^Home:/, 'First view starts on the fallback Home')
+    assert.equal(before.intent.requestedNavigationPending, false)
+    return before
+  }
+
+  const accepted = await expectPromptStartup()
+  await succeed(0, FIRST_FIX)
+  await expectCenter(rounded(FIRST_FIX), 'accepted startup prompt recenters an untouched view')
+  expectHome(await snapshot(), FIRST_FIX)
+  await center(FIRST_FIX)
+  assert.equal(await evaluate('window.__locationRaceSmoke.requests.length'), 1, 'One-shot request only')
+  results.push({ kind: 'startup-prompt-accepted', firstViewHeld: false, home: rounded(FIRST_FIX),
+    startedOn: accepted.view.label })
+
+  const dismissed = await expectPromptStartup()
+  await evaluate('window.__locationRaceSmoke.fail(0, 1)')
+  await wait('window.__styleReloadSmoke.locationOwner()?.phase === "error"', 'dismissed prompt')
+  const afterDismissal = await snapshot()
+  assert.equal(afterDismissal.owner.revision, dismissed.owner.revision, 'Dismissal must not restart the view')
+  assert.deepEqual(afterDismissal.owner.homeCenter, dismissed.owner.homeCenter, 'Dismissal keeps fallback Home')
+  assert.deepEqual(afterDismissal.camera, dismissed.camera, 'Dismissal keeps the camera')
+  assert.deepEqual(afterDismissal.view, dismissed.view, 'Dismissal issues no view request')
+  await settings()
+  assert.match(await evaluate('document.getElementById("location-status").textContent'), /blocked/)
+  await request(2)
+  await succeed(1, RETRY_FIX)
+  await expectCenter(rounded(RETRY_FIX), 'retry after a dismissed prompt navigates')
+  results.push({ kind: 'startup-prompt-dismissed-then-retry', home: rounded(RETRY_FIX),
+    deliveries: await evaluate('window.__locationRaceSmoke.deliveries') })
+
+  await load('denied')
+  // The denied startup message sits in Settings; open it first so the baseline
+  // camera already includes that layout.
+  await settings()
   const fallback = await snapshot()
   await request(1)
   await evaluate('window.__locationRaceSmoke.advance(19_999)')

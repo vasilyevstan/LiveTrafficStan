@@ -1187,8 +1187,10 @@ This is a naming change, not a map redesign or a globe/airport-board release.
 The companion #355 change moves **Center** into the existing right-side
 desktop rail and bottom mobile dock, outside menus, without adding mobile
 dock height. It reuses session Home: browser-granted location supplies one
-rounded position; prompt/denied states keep the configured fallback.
-**Settings → Use location** remains the explicit permission/retry action.
+rounded position; a denied permission keeps the configured fallback.
+**Settings → Use location** remains the explicit retry action. Startup
+location behavior, including the permission prompt, is described in
+[Configuration](docs/configuration.md).
 Center does not start continuous tracking or save coordinates.
 
 ### Browser magnification and controls (#359)

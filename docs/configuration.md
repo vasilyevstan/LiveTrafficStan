@@ -407,13 +407,21 @@ VITE_CENTER_LONGITUDE=24.70
 VITE_CENTER_LABEL=Tallinn Bay
 ```
 
-The configured center is the immediate fallback and session home. If browser
-location permission is already granted, the app resolves a rounded one-shot
-position before starting provider queries. If permission changes to granted
-while the page remains open, one lookup updates the session home automatically.
-Otherwise it starts at the configured center and offers an explicit
-**Use location** action in Settings; prompt/denied settings are not overridden
-and no app-specific permission preference is stored. **Center** is normally
+The configured center is the immediate fallback and session home. At startup
+the app uses the browser's location by default. If permission is already
+granted, it resolves a rounded one-shot position before starting provider
+queries. If permission is still undecided (`prompt`) or the Permissions API is
+unavailable, it starts the first view on the configured center right away and
+asks the browser for one position behind it, so the browser's permission
+prompt appears without holding up the map; an accepted position becomes the
+session home and recenters the map unless the user has already moved it or
+chosen another place. A blocked or dismissed prompt, a denied permission, or an
+insecure or unsupported browser keeps the configured center and leaves
+**Use location** in Settings for an explicit retry; the page cannot re-open a
+denied browser permission, so it must be allowed in the browser's site
+settings first. If permission changes to granted while the page remains open,
+one lookup updates the session home automatically. No app-specific permission
+preference is stored. **Center** is normally
 visible in the main dock and returns to the existing session Home without
 requesting another position. The lookup remains bounded but allows up to
 20 seconds for a cold operating-system position; a timeout keeps the current Home and

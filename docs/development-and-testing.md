@@ -5574,11 +5574,16 @@ Only the exact synthetic Photon query is fulfilled locally; all other
 external requests remain blocked. Coordinates are invented, never acquired
 from the OS or sent to a real provider.
 
-The five isolated page scenarios cover:
+The seven isolated page scenarios cover:
 
 - a granted startup fix arriving after coordinate navigation;
-- a requested fix arriving after newer coordinate navigation, selected place
-  navigation, or trusted manual keyboard panning;
+- a requested fix (starting from a denied permission, so no automatic request)
+  arriving after newer coordinate navigation, selected place navigation, or
+  trusted manual keyboard panning;
+- an undecided (`prompt`) permission asking once at startup while the first view
+  already runs on the fallback Home, an accepted fix then recentering the
+  untouched view, and a dismissed prompt keeping Home, camera and view
+  revision until Use Location retries successfully;
 - request A timing out, retry B succeeding, then A's success callback arriving
   last without changing B's Home, location revision, view request or camera.
 
