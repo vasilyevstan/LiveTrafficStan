@@ -8,16 +8,16 @@ user accounts or a server-side vessel history archive.
 
 Public production: <https://trackstan.xyz>
 
-**Current production release (2026-12-04, #777/#778):** checked release
-[#779](https://github.com/vasilyevstan/LiveTrafficStan/pull/779) merged `dev`
-head `6c77700b10f55f3c4c4c90039813b29793aa6592` as running application/Worker
-SHA `7c88fb3d5aa3849b64994aa3a1801bab1757416f`. Canonical `push:main` validation
-[47408569015](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408569015)
+**Current production release (2026-12-15, #784):** checked release
+[#785](https://github.com/vasilyevstan/LiveTrafficStan/pull/785) merged `dev`
+head `587eb971eca0f6b0df9a06bdb13b0728a4cf3c67` as running application/Worker
+SHA `e02b72b1e6ecef05c9eaa88b356ad53a6aaa27b2`. Canonical `push:main` validation
+[49620940511](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/49620940511)
 and serialized production deployment
-[47408931743](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/47408931743)
-passed. The [release receipt](docs/hosting-and-deployment.md#aircraft-eye-night-overlay-and-low-altitude-release-777-778)
+[49621309393](https://github.com/vasilyevstan/LiveTrafficStan/actions/runs/49621309393)
+passed. The [release receipt](docs/hosting-and-deployment.md#startup-location-release-784)
 records the smoke, static-byte identity, and rollback version. The previous
-release was #771 (`e4fbef103189585c34e19dc98a0179c26240beb5`, 2026-11-29).
+release was #779 (`7c88fb3d5aa3849b64994aa3a1801bab1757416f`, 2026-12-04).
 
 The approved #735 curation policy is implemented as a bundled v6 reference and
 a monthly create-only human-review reminder; it does not mutate membership or
