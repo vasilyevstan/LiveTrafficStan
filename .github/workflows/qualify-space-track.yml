@@ -33,13 +33,13 @@ jobs:
           test "$GITHUB_SHA" = "$EXPECTED_SHA"
 
       - name: Check out exact main source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ inputs.sha }}
           fetch-depth: 0
 
       - name: Use Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -92,7 +92,7 @@ jobs:
 
       - name: Preserve sanitized contract receipt
         if: always()
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: space-track-contract-receipt
           path: ${{ runner.temp }}/space-track-contract.json
